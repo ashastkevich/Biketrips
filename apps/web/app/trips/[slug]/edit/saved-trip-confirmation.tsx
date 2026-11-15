@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "../../../ui/components";
+import type { TripReturnPath } from "../../../lib/trip-links";
 import tripDetailsStyles from "../../../ui/trip-details.module.css";
 
 export type SavedTripResult = "saved" | "submitted" | "draft";
@@ -14,7 +15,7 @@ const resultMessages: Record<SavedTripResult, string> = {
 interface SavedTripConfirmationProps {
   changes: string[];
   result: SavedTripResult;
-  returnPath: "/" | "/profile";
+  returnPath: TripReturnPath;
   returnScope: "feed" | "created" | "participating";
   tripSlug: string;
 }

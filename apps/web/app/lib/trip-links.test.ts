@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { getTripEditHref, getTripHref, getTripReference, isSameTripReference } from "./trip-links";
+import {
+  getTripEditHref,
+  getTripHref,
+  getTripReference,
+  isSameTripReference,
+  normalizeTripReturnPath,
+} from "./trip-links";
 
 describe("trip link helpers", () => {
   it("uses the public slug when it is available", () => {
@@ -30,5 +36,18 @@ describe("trip link helpers", () => {
     expect(isSameTripReference(trip, "morning-ride")).toBe(true);
     expect(isSameTripReference(trip, "trip-id")).toBe(true);
     expect(isSameTripReference(trip, "other-trip")).toBe(false);
+  });
+
+  it("allows only known local return paths after editing", () => {
+    expect(normalizeTripReturnPath("/")).toBe("/");
+    expect(normalizeTripReturnPath("/profile")).toBe("/profile");
+    expect(normalizeTripReturnPath("/velopoezdki/moskva")).toBe("/velopoezdki/moskva");
+    expect(normalizeTripReturnPath("/velopoezdki/saint-petersburg")).toBe(
+      "/velopoezdki/saint-petersburg",
+    );
+    expect(normalizeTripReturnPath("https://example.com")).toBe("/profile");
+    expect(normalizeTripReturnPath("//example.com")).toBe("/profile");
+    expect(normalizeTripReturnPath("/velopoezdki/moskva?trip=other")).toBe("/profile");
+    expect(normalizeTripReturnPath(undefined)).toBe("/profile");
   });
 });

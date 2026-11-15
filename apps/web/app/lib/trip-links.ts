@@ -1,3 +1,5 @@
+export type TripReturnPath = "/" | "/profile" | `/velopoezdki/${string}`;
+
 export interface TripReference {
   id?: string | null;
   slug?: string | null;
@@ -19,11 +21,19 @@ export function getTripEditHref(
     returnTo = "/profile",
     scope = "created",
   }: {
-    returnTo?: "/" | "/profile";
+    returnTo?: TripReturnPath;
     scope?: "feed" | "created" | "participating";
   } = {},
 ): string {
   return `${getTripHref(trip)}/edit?returnTo=${encodeURIComponent(returnTo)}&scope=${encodeURIComponent(scope)}`;
+}
+
+export function normalizeTripReturnPath(value: string | undefined): TripReturnPath {
+  if (value === "/" || value === "/profile") return value;
+  if (value && /^\/velopoezdki\/[a-z0-9-]+$/.test(value)) {
+    return value as `/velopoezdki/${string}`;
+  }
+  return "/profile";
 }
 
 export function isSameTripReference(trip: TripReference, reference: string | null): boolean {

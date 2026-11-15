@@ -15,7 +15,7 @@ import {
 import { AppTopbar } from "../../../lib/app-topbar";
 import { readOptionalFile, readString, readTripUpdateInput } from "../../../lib/form-data";
 import { DEFAULT_TRIP_TIME_ZONE, getLocalStartValues } from "../../../lib/trip-time";
-import { getTripHref, getTripReference } from "../../../lib/trip-links";
+import { getTripHref, getTripReference, normalizeTripReturnPath } from "../../../lib/trip-links";
 import { Alert, LinkButton } from "../../../ui/components";
 import { TripCreationWizard, type TripDraft } from "../../new/trip-creation-wizard";
 import { SavedTripConfirmation } from "./saved-trip-confirmation";
@@ -162,12 +162,12 @@ export default async function EditTripPage({ params, searchParams }: EditTripPag
       ? [query.change]
       : [];
   const requestedReturnTo = Array.isArray(query.returnTo) ? query.returnTo[0] : query.returnTo;
-  const returnTo = requestedReturnTo === "/" ? "/" : "/profile";
+  const returnTo = normalizeTripReturnPath(requestedReturnTo);
   const requestedScope = Array.isArray(query.scope) ? query.scope[0] : query.scope;
   const returnScope =
     requestedScope === "feed" || requestedScope === "created" || requestedScope === "participating"
       ? requestedScope
-      : returnTo === "/"
+      : returnTo === "/" || returnTo.startsWith("/velopoezdki/")
         ? "feed"
         : "created";
   const cancelHref = getTripHref(trip);

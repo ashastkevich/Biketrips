@@ -17,6 +17,10 @@ type FilterableTrip = Pick<
   "distanceKm" | "difficulty" | "unpavedPercent" | "paceMin" | "paceMax"
 >;
 
+export function matchesCityFilter(trip: Pick<TripDetail, "cityId">, cityId: string | null): boolean {
+  return cityId === null || trip.cityId === cityId;
+}
+
 /**
  * Imported trips may not state distance, difficulty or surface. They stay in the list
  * until the rider narrows that particular filter.

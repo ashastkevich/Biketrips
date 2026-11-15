@@ -25,11 +25,15 @@ interface OrganizerPageProps {
 
 export async function generateMetadata({ params }: OrganizerPageProps): Promise<Metadata> {
   const { id } = await params;
-  const { data: profile } = await getOrganizerProfile(id);
+  const result = await getOrganizerProfile(id);
 
-  if (!profile) {
-    return { title: "Организатор не найден", ...noIndexMetadata };
+  if (result.source === "not_found") notFound();
+  if (result.source === "unavailable") {
+    throw new Error(result.error ?? "Сервис организаторов временно недоступен");
   }
+
+  const profile = result.data;
+  if (!profile) notFound();
 
   const title = `${profile.displayName} — организатор велопоездок`;
   const description = describeOrganizer(profile);
@@ -46,11 +50,15 @@ export async function generateMetadata({ params }: OrganizerPageProps): Promise<
 
 export default async function OrganizerPage({ params }: OrganizerPageProps) {
   const { id } = await params;
-  const [{ data: profile }, currentUser] = await Promise.all([getOrganizerProfile(id), getCurrentUser()]);
+  const [result, currentUser] = await Promise.all([getOrganizerProfile(id), getCurrentUser()]);
 
-  if (!profile) {
-    notFound();
+  if (result.source === "not_found") notFound();
+  if (result.source === "unavailable") {
+    throw new Error(result.error ?? "Сервис организаторов временно недоступен");
   }
+
+  const profile = result.data;
+  if (!profile) notFound();
 
   const isOwner = currentUser?.id === profile.userId;
   const meta = [profile.city, `Организует поездки с ${formatOrganizingSince(profile.organizingSince)}`]

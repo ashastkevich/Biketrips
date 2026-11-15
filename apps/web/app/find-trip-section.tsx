@@ -1,21 +1,24 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
-import type { TripDetail } from "@biketrips/domain";
+import type { City, TripDetail } from "@biketrips/domain";
 
+import { CitySelector } from "./city-selector";
+import { getCityHref, getCitySeoContent } from "./lib/city-catalog";
 import { getTripCardProps } from "./lib/components";
-import { Button, TripCard } from "./ui/components";
-import { RouteFilterBar } from "./ui/route-filter-bar";
+import {
+  initialRouteFilters,
+  matchesCityFilter,
+  matchesRouteFilters,
+} from "./lib/trip-filters";
+import type { TripReturnPath } from "./lib/trip-links";
+import { Button, LinkButton, TripCard } from "./ui/components";
+import { RouteFilterBar, type RouteFilterValue } from "./ui/route-filter-bar";
 import { TripDetailsModal } from "./ui/trip-details-modal";
 import { useTripModal } from "./ui/use-trip-modal";
-import type { RouteFilterValue } from "./ui/route-filter-bar";
-import { initialRouteFilters, matchesRouteFilters } from "./lib/trip-filters";
-import type { City } from "@biketrips/domain";
-import { CitySelector } from "./city-selector";
-import { LinkButton } from "./ui/components";
 import styles from "./find-trip-section.module.css";
 import filterStyles from "./ui/route-filters.module.css";
-
 
 export function FindTripSection({
   trips,
@@ -23,40 +26,68 @@ export function FindTripSection({
   currentUserId,
   cities,
   selectedCity,
+  catalogPath = "/",
+  filterCitiesLocally = false,
+  title = "Ближайшие велопоездки и покатушки",
+  description = "Настройте дистанцию, сложность и покрытие — карточки обновятся сразу.",
+  headingLevel = "h2",
 }: {
   trips: TripDetail[];
   isAuthenticated?: boolean;
   currentUserId?: string;
   cities: City[];
-  selectedCity: City;
+  selectedCity: City | null;
+  catalogPath?: TripReturnPath;
+  filterCitiesLocally?: boolean;
+  title?: string;
+  description?: string;
+  headingLevel?: "h1" | "h2";
 }) {
   const [filters, setFilters] = useState<RouteFilterValue>(initialRouteFilters);
+  const [homeSelectedCity, setHomeSelectedCity] = useState<City | null>(selectedCity);
+  const activeCity = filterCitiesLocally ? homeSelectedCity : selectedCity;
+  const Heading = headingLevel;
   const {
     selectedTrip,
     savedChanges,
     openTrip,
     closeTrip,
     acknowledgeSavedChanges,
-  } = useTripModal(trips, "/", "feed");
+  } = useTripModal(trips, catalogPath, "feed");
 
+  const cityTrips = useMemo(
+    () => trips.filter((trip) => matchesCityFilter(trip, activeCity?.id ?? null)),
+    [activeCity, trips],
+  );
   const filteredTrips = useMemo(
-    () =>
-      trips.filter((trip) => matchesRouteFilters(trip, filters)),
-    [filters, trips],
+    () => cityTrips.filter((trip) => matchesRouteFilters(trip, filters)),
+    [cityTrips, filters],
   );
 
   return (
     <section className={styles.pattern} aria-labelledby="rides-title">
       <header className={styles.header}>
         <div>
-          <h2 id="rides-title">Найдите подходящую поездку</h2>
-          <p>Настройте маршрут, сложность и покрытие — карточки обновятся сразу.</p>
+          <Heading id="rides-title">{title}</Heading>
+          <p>{description}</p>
         </div>
-        <strong>{filteredTrips.length} из {trips.length}</strong>
+        <div className={styles.headerMeta}>
+          {filterCitiesLocally && activeCity ? (
+            <Link className={styles.cityPageLink} href={getCityHref(activeCity.slug)}>
+              Открыть страницу «{getCitySeoContent(activeCity).h1}» →
+            </Link>
+          ) : null}
+          <strong className={styles.count}>{filteredTrips.length} из {cityTrips.length}</strong>
+        </div>
       </header>
 
       <div className={filterStyles.findTripFilters}>
-        <CitySelector cities={cities} selectedCity={selectedCity} />
+        <CitySelector
+          cities={cities}
+          selectedCity={activeCity}
+          allowAll={filterCitiesLocally}
+          onChange={filterCitiesLocally ? setHomeSelectedCity : undefined}
+        />
         <RouteFilterBar value={filters} onChange={setFilters} />
       </div>
 
@@ -70,13 +101,17 @@ export function FindTripSection({
             />
           ))}
         </section>
-      ) : trips.length === 0 ? (
+      ) : cityTrips.length === 0 ? (
         <section className={styles.empty}>
           <h2>Пока нет ближайших поездок</h2>
-          <p>{selectedCity.name}: создайте первую поездку или выберите другой город.</p>
+          <p>
+            {activeCity
+              ? `${activeCity.name}: создайте первую поездку или выберите другой город.`
+              : "Создайте первую поездку или выберите конкретный город."}
+          </p>
           <LinkButton
             className={styles.emptyAction}
-            href={`/trips/new?city=${encodeURIComponent(selectedCity.slug)}`}
+            href={activeCity ? `/trips/new?city=${encodeURIComponent(activeCity.slug)}` : "/trips/new"}
           >
             Создать поездку
           </LinkButton>
@@ -104,7 +139,7 @@ export function FindTripSection({
           isAuthenticated={isAuthenticated}
           currentUserId={currentUserId}
           onClose={closeTrip}
-          returnPath="/"
+          returnPath={catalogPath}
           returnScope="feed"
           savedChanges={savedChanges}
           onSavedConfirmationClose={acknowledgeSavedChanges}

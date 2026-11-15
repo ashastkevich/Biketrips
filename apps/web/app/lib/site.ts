@@ -3,7 +3,15 @@ export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://biketrips.
 export const SITE_HOST = new URL(SITE_URL).host;
 
 export const DEFAULT_DESCRIPTION =
-  "Совместные велопоездки и покатушки в Москве и Санкт-Петербурге: найдите компанию для велопрогулки по своему уровню или соберите группу на свой маршрут.";
+  "Афиша совместных велопоездок и покатушек: выбирайте маршрут, дистанцию, темп и уровень подготовки. Найдите компанию для велопрогулки или соберите свою группу.";
+
+/** Trim metadata by Unicode code point so a surrogate pair never becomes a replacement character. */
+export function truncateMetaText(text: string, maxLength = 200): string {
+  const characters = Array.from(text);
+  if (characters.length <= maxLength) return text;
+
+  return `${characters.slice(0, Math.max(0, maxLength - 3)).join("").trimEnd()}…`;
+}
 
 export interface SocialImage {
   url: string;

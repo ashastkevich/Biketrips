@@ -759,6 +759,25 @@
   margin: 8px 0 28px;
 }
 
+.breadcrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.breadcrumbs a {
+  color: var(--green-dark);
+  text-decoration: none;
+}
+
+.breadcrumbs a:hover,
+.breadcrumbs a:focus-visible {
+  text-decoration: underline;
+}
+
 .pageCard {
   width: 100%;
   max-height: none;

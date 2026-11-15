@@ -3,13 +3,11 @@ import type { Metadata } from "next";
 import { FindTripSection } from "./find-trip-section";
 import { cookies } from "next/headers";
 import Image from "next/image";
-import Link from "next/link";
 import { HomeHeader } from "./home-header";
 import { getCities, getCurrentUser, getTrip, getTripFeed } from "./lib/api";
-import { CITY_COOKIE_NAME, fallbackCities, selectCity } from "./lib/cities";
+import { CITY_COOKIE_NAME, fallbackCities } from "./lib/cities";
 import { ArrowIcon } from "./lib/components";
 import { CreateTripLauncher } from "./lib/create-trip-launcher";
-import { legalLinks } from "./legal/legal-documents";
 import { LinkButton } from "./ui/components";
 import { ScrollToHash } from "./ui/scroll-to-hash";
 import { baseOpenGraph, DEFAULT_DESCRIPTION, SITE_NAME } from "./lib/site";
@@ -19,14 +17,14 @@ import styles from "./home.module.css";
 
 export const metadata: Metadata = {
   title: {
-    absolute: `Совместные велопоездки и покатушки — найти компанию для велопрогулки | ${SITE_NAME}`,
+    absolute: "Велопоездки и покатушки — афиша совместных поездок",
   },
   description: DEFAULT_DESCRIPTION,
   alternates: { canonical: "/" },
   openGraph: {
     ...baseOpenGraph,
     url: "/",
-    title: `${SITE_NAME} — совместные велопоездки`,
+    title: `${SITE_NAME} — велопоездки и покатушки`,
     description: DEFAULT_DESCRIPTION,
   },
 };
@@ -43,14 +41,11 @@ export default async function HomePage({ searchParams }: HomePageProps) {
     getCities(),
   ]);
   const cities = citiesResult.data.length > 0 ? citiesResult.data : fallbackCities;
-  const queryCity = Array.isArray(query.city) ? query.city[0] : query.city;
-  const selectedCity = selectCity(
-    cities,
-    queryCity ?? cookieStore.get(CITY_COOKIE_NAME)?.value,
-  );
+  const selectedCitySlug = cookieStore.get(CITY_COOKIE_NAME)?.value;
+  const selectedCity = cities.find((city) => city.slug === selectedCitySlug) ?? null;
   const requestedTripSlug = Array.isArray(query.trip) ? query.trip[0] : query.trip;
   const [tripsResult, requestedTripResult] = await Promise.all([
-    getTripFeed({ city: selectedCity.slug }),
+    getTripFeed(),
     query.scope === "feed" && requestedTripSlug ? getTrip(requestedTripSlug) : null,
   ]);
   const trips =
@@ -76,9 +71,10 @@ export default async function HomePage({ searchParams }: HomePageProps) {
         />
         <div className={styles.heroOverlay} aria-hidden="true" />
         <div className={`${styles.heroShell} ${styles.heroContent}`}>
-          <h1 id="hero-title">Совместные велопоездки</h1>
+          <h1 id="hero-title">Велопоездки и покатушки в вашем городе</h1>
           <p className={styles.lead}>
-            Создавайте поездки или присоединяйтесь к чужим, когда хочется ехать в компании.
+            Находите групповые велопоездки по дате, маршруту, дистанции, темпу и уровню подготовки.
+            Присоединяйтесь к покатушке или соберите свою компанию.
           </p>
 
           <div className={styles.heroActions}>
@@ -94,20 +90,21 @@ export default async function HomePage({ searchParams }: HomePageProps) {
       <main>
         <JsonLd data={getHomeJsonLd()} />
         <div className={`page ${styles.section} ${styles.searchSection}`} id="rides">
-      <ScrollToHash id="rides" />
-      <FindTripSection
-        trips={trips}
-        isAuthenticated={isAuthorized}
-        currentUserId={currentUser?.id}
-        cities={cities}
-        selectedCity={selectedCity}
-      />
+          <ScrollToHash id="rides" />
+          <FindTripSection
+            trips={trips}
+            isAuthenticated={isAuthorized}
+            currentUserId={currentUser?.id}
+            cities={cities}
+            selectedCity={selectedCity}
+            filterCitiesLocally
+          />
         </div>
 
         <section className={styles.howSection} id="how" aria-labelledby="how-title">
           <div className="page">
             <div className={styles.howHead}>
-              <h2 id="how-title">Как это работает</h2>
+              <h2 id="how-title">Как найти или организовать велопоездку</h2>
               <p>
                 BikeTrips собирает поездки в понятную афишу: участник быстро оценивает маршрут, а
                 организатор получает одну актуальную ссылку вместо длинной переписки.
@@ -135,24 +132,6 @@ export default async function HomePage({ searchParams }: HomePageProps) {
         </section>
       </main>
 
-      <footer className={styles.footer}>
-        <div className={`page ${styles.footerInner}`}>
-          <div className={styles.footerIntro}>
-            <div className={styles.footerBrand}>BikeTrips</div>
-            <p>Совместные велопоездки рядом.</p>
-          </div>
-          <div className={styles.footerLegal}>
-            <p>Документы</p>
-            <nav className={styles.footerLinks} aria-label="Юридическая информация">
-              {legalLinks.map((link) => (
-                <Link href={link.href} key={link.href}>
-                  {link.label}
-                </Link>
-              ))}
-            </nav>
-          </div>
-        </div>
-      </footer>
     </>
   );
 }

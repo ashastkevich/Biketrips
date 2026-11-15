@@ -3,24 +3,40 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("./lib/api", () => ({
   getPublicTrips: vi.fn(async () => ({
     data: [
-      { id: "trip-1", slug: "evening-ride", organizerId: "organizer-1" },
-      { id: "trip-2", slug: "morning-ride", organizerId: "organizer-1" },
+      { id: "trip-1", slug: "evening-ride", organizerId: "organizer-1", cityId: "city-moscow" },
+      { id: "trip-2", slug: "morning-ride", organizerId: "organizer-1", cityId: "city-moscow" },
+    ],
+    source: "api",
+  })),
+  getCities: vi.fn(async () => ({
+    data: [
+      { id: "city-moscow", slug: "moscow", name: "Москва" },
+      { id: "city-spb", slug: "saint-petersburg", name: "Санкт-Петербург" },
     ],
     source: "api",
   })),
 }));
 
+import { getPublicTrips } from "./lib/api";
 import robots from "./robots";
 import sitemap from "./sitemap";
 
 describe("sitemap", () => {
-  it("lists the home page, public trips, their organizers and legal documents", async () => {
+  it("lists non-empty city catalogs, public trips, their organizers and legal documents", async () => {
     const urls = (await sitemap()).map((entry) => entry.url);
 
     expect(urls[0]).toBe("https://biketrips.ru/");
+    expect(urls).toContain("https://biketrips.ru/velopoezdki/moskva");
+    expect(urls).not.toContain("https://biketrips.ru/velopoezdki/saint-petersburg");
     expect(urls).toContain("https://biketrips.ru/trips/evening-ride");
     expect(urls.filter((url) => url === "https://biketrips.ru/organizers/organizer-1")).toHaveLength(1);
     expect(urls).toContain("https://biketrips.ru/legal/privacy");
+  });
+
+  it("does not turn an API outage into an empty sitemap", async () => {
+    vi.mocked(getPublicTrips).mockRejectedValueOnce(new Error("API unavailable"));
+
+    await expect(sitemap()).rejects.toThrow("API unavailable");
   });
 });
 

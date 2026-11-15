@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import { CookieNotice } from "./cookie-notice";
 import { fontVariables } from "./fonts";
+import { SiteFooter } from "./site-footer";
 import { baseOpenGraph, baseTwitter, DEFAULT_DESCRIPTION, SITE_NAME, SITE_URL } from "./lib/site";
 import "./styles.css";
 
@@ -31,6 +32,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
     <html lang="ru" data-scroll-behavior="smooth">
       <body className={`${fontVariables} typography-theme app-theme`}>
         {children}
+        <SiteFooter />
         <CookieNotice />
       </body>
     </html>

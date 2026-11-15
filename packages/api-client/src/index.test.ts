@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { CreateTripInput } from "@biketrips/domain";
-import { BikeTripsApiClient } from "./index.js";
+import { ApiClientError, BikeTripsApiClient } from "./index.js";
 
 describe("BikeTripsApiClient", () => {
   it("serializes trip filters and normalizes trailing slashes in the base URL", async () => {
@@ -99,6 +99,26 @@ describe("BikeTripsApiClient", () => {
     await expect(client.getTrip("trip-1")).rejects.toThrow(
       "BikeTrips API request failed: title is required; city is required"
     );
+  });
+
+  it("exposes the HTTP status so a missing trip is not confused with an outage", async () => {
+    const client = new BikeTripsApiClient({
+      baseUrl: "https://api.example.test",
+      fetcher: vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ message: "Trip not found" }), {
+          status: 404,
+          statusText: "Not Found",
+        })
+      ),
+    });
+
+    const error = await client.getTrip("missing-trip").then(
+      () => null,
+      (reason: unknown) => reason,
+    );
+
+    expect(error).toBeInstanceOf(ApiClientError);
+    expect(error).toMatchObject({ status: 404 });
   });
 
   it("sends multipart create requests without forcing JSON content type", async () => {

@@ -339,7 +339,7 @@ function RouteFilterDemo() {
     { id: "saint-petersburg", name: "Санкт-Петербург", slug: "saint-petersburg", timezone: "Europe/Moscow", centerLat: 59.9343, centerLng: 30.3351 },
     { id: "kazan", name: "Казань", slug: "kazan", timezone: "Europe/Moscow", centerLat: 55.7879, centerLng: 49.1233 },
   ];
-  const [selectedCity, setSelectedCity] = useState(cities[0]!);
+  const [selectedCity, setSelectedCity] = useState<City | null>(cities[0]!);
   const [filters, setFilters] = useState<RouteFilterValue>({
     measure: "distance",
     distanceFromKm: 0,

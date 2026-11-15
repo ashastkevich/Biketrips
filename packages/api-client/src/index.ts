@@ -25,6 +25,16 @@ export interface HealthResponse {
   service: string;
 }
 
+export class ApiClientError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+    this.name = "ApiClientError";
+  }
+}
+
 export class BikeTripsApiClient {
   private readonly baseUrl: string;
   private readonly fetcher: typeof fetch;
@@ -304,10 +314,11 @@ export class BikeTripsApiClient {
       const details = Array.isArray(body?.message)
         ? body.message.join("; ")
         : body?.message ?? body?.error;
-      throw new Error(
+      throw new ApiClientError(
         details
           ? `BikeTrips API request failed: ${details}`
           : `BikeTrips API request failed: ${response.status} ${response.statusText}`,
+        response.status,
       );
     }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { defaultSocialImage, getSocialImage } from "./site";
+import { defaultSocialImage, getSocialImage, truncateMetaText } from "./site";
 
 describe("getSocialImage", () => {
   it("asks the API for a JPEG copy of an uploaded cover", () => {
@@ -17,5 +17,20 @@ describe("getSocialImage", () => {
     expect(getSocialImage(null, "Покатушка")).toBe(defaultSocialImage);
     expect(getSocialImage("/api/trips/trip-1/pending-cover-image", "Покатушка")).toBe(defaultSocialImage);
     expect(getSocialImage("/img/trip-cover-route.webp", "Покатушка")).toBe(defaultSocialImage);
+  });
+});
+
+describe("truncateMetaText", () => {
+  it("keeps an emoji whole when it falls on the truncation boundary", () => {
+    const prefix = "а".repeat(196);
+    const result = truncateMetaText(`${prefix}🚴${"б".repeat(10)}`);
+
+    expect(result).toBe(`${prefix}🚴…`);
+    expect(Array.from(result).length).toBeLessThanOrEqual(200);
+    expect(result).not.toContain("�");
+  });
+
+  it("leaves short descriptions unchanged", () => {
+    expect(truncateMetaText("Велопоездка в парке 🚴")).toBe("Велопоездка в парке 🚴");
   });
 });

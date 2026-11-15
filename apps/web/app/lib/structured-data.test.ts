@@ -2,8 +2,15 @@ import type { TripDetail } from "@biketrips/domain";
 import { describe, expect, it } from "vitest";
 
 import { storyTrips } from "../ui/story-fixtures";
+import { fallbackCities } from "./cities";
 import { defaultSocialImage } from "./site";
-import { getHomeJsonLd, getOrganizerJsonLd, getTripJsonLd, serializeJsonLd } from "./structured-data";
+import {
+  getCityJsonLd,
+  getHomeJsonLd,
+  getOrganizerJsonLd,
+  getTripJsonLd,
+  serializeJsonLd,
+} from "./structured-data";
 
 const trip: TripDetail = { ...storyTrips[0]!, startLat: 55.7316, startLng: 37.5065 };
 const image = { url: "/api/trips/trip-1/cover-image?v=1&format=jpeg", alt: trip.title };
@@ -45,6 +52,23 @@ describe("getTripJsonLd", () => {
     });
   });
 
+  it("adds the city catalog to trip breadcrumbs when the city is known", () => {
+    const [, breadcrumbs] = getTripJsonLd(
+      trip,
+      { description: "Вечерняя поездка", image },
+      fallbackCities[0],
+    );
+
+    expect(breadcrumbs).toMatchObject({
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { position: 1, name: "BikeTrips", item: "https://biketrips.ru/" },
+        { position: 2, name: "Москва", item: "https://biketrips.ru/velopoezdki/moskva" },
+        { position: 3, name: trip.title, item: "https://biketrips.ru/trips/moscow-evening-gravel" },
+      ],
+    });
+  });
+
   it("marks cancelled trips and leaves out unknown coordinates and capacity", () => {
     const [event] = getTripJsonLd(
       { ...trip, status: "cancelled", startLat: null, startLng: null, capacity: null },
@@ -78,9 +102,31 @@ describe("getTripJsonLd", () => {
   });
 });
 
-describe("site-wide and organizer markup", () => {
+describe("site-wide, city and organizer markup", () => {
   it("describes the site and its organization", () => {
     expect(getHomeJsonLd().map((item) => item["@type"])).toEqual(["WebSite", "Organization"]);
+  });
+
+  it("describes a city catalog and its breadcrumbs", () => {
+    const [collection, breadcrumbs] = getCityJsonLd(fallbackCities[0]!);
+
+    expect(collection).toMatchObject({
+      "@context": "https://schema.org",
+      "@type": "CollectionPage",
+      name: "Велопоездки и покатушки в Москве",
+      url: "https://biketrips.ru/velopoezdki/moskva",
+    });
+    expect(breadcrumbs).toMatchObject({
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { position: 1, name: "BikeTrips", item: "https://biketrips.ru/" },
+        {
+          position: 2,
+          name: "Велопоездки и покатушки в Москве",
+          item: "https://biketrips.ru/velopoezdki/moskva",
+        },
+      ],
+    });
   });
 
   it("links an organizer page back to the home page", () => {

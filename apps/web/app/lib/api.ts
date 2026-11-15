@@ -1,4 +1,4 @@
-import { BikeTripsApiClient } from "@biketrips/api-client";
+import { ApiClientError, BikeTripsApiClient } from "@biketrips/api-client";
 import jwt from "jsonwebtoken";
 import { cookies } from "next/headers";
 import { cache } from "react";
@@ -43,7 +43,7 @@ async function createClient(options: { requireUserSession?: boolean } = {}): Pro
 
 export interface DataResult<TData> {
   data: TData;
-  source: "api" | "unavailable";
+  source: "api" | "not_found" | "unavailable";
   error?: string;
 }
 
@@ -149,26 +149,25 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   }
 });
 
-// Anonymous read for crawlers (sitemap): never forwards the visitor's session.
+// Public reads use the Next data cache. If background revalidation fails, Next can serve
+// the last good response instead of turning a temporary API outage into an empty SEO page.
+function createPublicClient(revalidate: number, tags: string[] = []): BikeTripsApiClient {
+  return new BikeTripsApiClient({
+    baseUrl: apiUrl,
+    fetcher: (input, init) => fetch(input, { ...init, next: { revalidate, tags } }),
+  });
+}
+
+// Anonymous read for crawlers and sitemap: errors must not silently remove every URL.
 export async function getPublicTrips(): Promise<DataResult<TripSummary[]>> {
-  try {
-    const client = new BikeTripsApiClient({
-      baseUrl: apiUrl,
-      fetcher: (input, init) => fetch(input, { ...init, cache: "no-store" }),
-    });
-    return { data: await client.listTrips(), source: "api" };
-  } catch (error) {
-    return { data: [], source: "unavailable", error: getErrorMessage(error) };
-  }
+  const client = createPublicClient(60, ["public-trips"]);
+  return { data: await client.listTrips(), source: "api" };
 }
 
 // Cities rarely change and are the same for everyone, so they are fetched anonymously and cached.
 export async function getCities(): Promise<DataResult<City[]>> {
   try {
-    const client = new BikeTripsApiClient({
-      baseUrl: apiUrl,
-      fetcher: (input, init) => fetch(input, { ...init, next: { revalidate: 3600 } }),
-    });
+    const client = createPublicClient(3600, ["cities"]);
     const cities = await client.listCities();
     return { data: cities, source: "api" };
   } catch (error) {
@@ -176,24 +175,27 @@ export async function getCities(): Promise<DataResult<City[]>> {
   }
 }
 
-// Cached per request so generateMetadata and the page share one API call.
+// Cached per request so generateMetadata and the page share one API call. Private owner
+// views stay uncached; anonymous event pages use the short-lived public data cache.
 export const getTrip = cache(async (slugOrId: string): Promise<DataResult<TripDetail | null>> => {
   try {
-    const client = await createClient();
+    const token = await getSessionAuthToken();
+    const client = token
+      ? await createClient({ requireUserSession: true })
+      : createPublicClient(60, ["public-trips"]);
     const trip = await client.getTrip(slugOrId);
     return { data: trip, source: "api" };
   } catch (error) {
+    if (error instanceof ApiClientError && error.status === 404) {
+      return { data: null, source: "not_found" };
+    }
     return { data: null, source: "unavailable", error: getErrorMessage(error) };
   }
 });
 
 export async function getTripFeed(filters: TripFilters = {}): Promise<DataResult<TripDetail[]>> {
-  try {
-    const client = await createClient();
-    return { data: await client.listTripFeed(filters), source: "api" };
-  } catch (error) {
-    return { data: [], source: "unavailable", error: getErrorMessage(error) };
-  }
+  const client = createPublicClient(60, ["public-trips"]);
+  return { data: await client.listTripFeed(filters), source: "api" };
 }
 
 export async function getMyTrips(): Promise<DataResult<TripDetail[]>> {
@@ -313,12 +315,12 @@ export async function updateParticipantStatus(
 export const getOrganizerProfile = cache(
   async (organizerId: string): Promise<DataResult<OrganizerProfile | null>> => {
     try {
-      const client = new BikeTripsApiClient({
-        baseUrl: apiUrl,
-        fetcher: (input, init) => fetch(input, { ...init, cache: "no-store" }),
-      });
+      const client = createPublicClient(300, ["public-trips"]);
       return { data: await client.getOrganizerProfile(organizerId), source: "api" };
     } catch (error) {
+      if (error instanceof ApiClientError && error.status === 404) {
+        return { data: null, source: "not_found" };
+      }
       return { data: null, source: "unavailable", error: getErrorMessage(error) };
     }
   },

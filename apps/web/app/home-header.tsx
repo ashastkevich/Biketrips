@@ -28,6 +28,8 @@ export function HomeHeader({ isAuthorized, isAdmin = false }: { isAuthorized: bo
     };
   }, []);
 
+  const linkClassName = `${shellStyles.navLink}${isScrolled ? "" : ` ${shellStyles.homeNavLink}`}`;
+
   return (
     <header
       className={`${shellStyles.header} ${shellStyles.homeHeader}${isScrolled ? ` ${shellStyles.homeHeaderScrolled}` : ""}`}
@@ -38,10 +40,7 @@ export function HomeHeader({ isAuthorized, isAdmin = false }: { isAuthorized: bo
       >
         <Brand tone="light" href="#hero" scrolled={isScrolled} />
         <nav className={shellStyles.nav} aria-label="Навигация">
-          <a
-            className={`${shellStyles.navLink}${isScrolled ? "" : ` ${shellStyles.homeNavLink}`}`}
-            href="#how"
-          >
+          <a className={linkClassName} href="#how">
             Как это работает
           </a>
           <HomeAuthControl isAuthorized={isAuthorized} isAdmin={isAdmin} tone={isScrolled ? "dark" : "light"} />

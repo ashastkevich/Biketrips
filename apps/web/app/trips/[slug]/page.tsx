@@ -8,15 +8,18 @@ import { AppTopbar } from "../../lib/app-topbar";
 import { DataNotice, getTripCardProps } from "../../lib/components";
 import {
   cancelParticipation,
+  getCities,
   getCurrentUser,
   getTrip,
   joinTrip,
   updateParticipantStatus,
   updateTripStatus,
 } from "../../lib/api";
+import { fallbackCities } from "../../lib/cities";
+import { getCityHref } from "../../lib/city-catalog";
 import { formattedTextToPlain } from "../../lib/formatted-text";
 import { difficultyLabels } from "../../lib/labels";
-import { baseOpenGraph, getSocialImage, noIndexMetadata } from "../../lib/site";
+import { baseOpenGraph, getSocialImage, noIndexMetadata, truncateMetaText } from "../../lib/site";
 import { getTripJsonLd } from "../../lib/structured-data";
 import { DEFAULT_TRIP_TIME_ZONE } from "../../lib/trip-time";
 import { getTripEditHref, getTripHref } from "../../lib/trip-links";
@@ -117,16 +120,21 @@ function describeTrip(trip: TripDetail): string {
   const details = formattedTextToPlain(trip.description).replace(/\s+/g, " ").trim();
   const text = details ? `${summary} ${details}` : summary;
 
-  return text.length > 200 ? `${text.slice(0, 197).trimEnd()}…` : text;
+  return truncateMetaText(text);
 }
 
 export async function generateMetadata({ params }: TripPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const { data: trip } = await getTrip(slug);
+  const result = await getTrip(slug);
 
-  if (!trip) {
-    return { title: "Поездка не найдена", ...noIndexMetadata };
+  // Resolve a genuine missing trip before streaming starts, otherwise the shell can return 200.
+  if (result.source === "not_found") notFound();
+  if (result.source === "unavailable") {
+    throw new Error(result.error ?? "Сервис поездок временно недоступен");
   }
+
+  const trip = result.data;
+  if (!trip) notFound();
 
   const title = `${trip.title} — ${trip.city}, ${formatTripDate(trip.startDateTime)}`;
   const description = describeTrip(trip);
@@ -145,13 +153,22 @@ export async function generateMetadata({ params }: TripPageProps): Promise<Metad
 export default async function TripPage({ params, searchParams }: TripPageProps) {
   const { slug } = await params;
   const query = await searchParams;
-  const [result, currentUser] = await Promise.all([getTrip(slug), getCurrentUser()]);
+  const [result, currentUser, citiesResult] = await Promise.all([
+    getTrip(slug),
+    getCurrentUser(),
+    getCities(),
+  ]);
 
-  if (!result.data) {
-    notFound();
+  if (result.source === "not_found") notFound();
+  if (result.source === "unavailable") {
+    throw new Error(result.error ?? "Сервис поездок временно недоступен");
   }
 
   const trip = result.data;
+  if (!trip) notFound();
+  const cities = citiesResult.data.length > 0 ? citiesResult.data : fallbackCities;
+  const city = cities.find((item) => item.id === trip.cityId);
+  const tripId = trip.id;
   const coverImage = getTripCardProps(trip).coverImage;
   const isOrganizer = trip.organizer.userId === currentUser?.id;
   const hasParticipantLimit = trip.capacity !== null;
@@ -182,7 +199,7 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
     let destination = `/trips/${slug}?joined=1`;
 
     try {
-      await joinTrip(trip.id);
+      await joinTrip(tripId);
       // Drop cached feed/profile pages so going back does not show the old signup state.
       revalidatePath("/", "layout");
     } catch (error) {
@@ -199,7 +216,7 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
     let destination = `/trips/${slug}?left=1`;
 
     try {
-      await cancelParticipation(trip.id);
+      await cancelParticipation(tripId);
       revalidatePath("/", "layout");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Не удалось отменить запись";
@@ -222,7 +239,7 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
     let destination = `/trips/${slug}?participantUpdated=${status}`;
 
     try {
-      await updateParticipantStatus(trip.id, participantId, status);
+      await updateParticipantStatus(tripId, participantId, status);
     } catch (error) {
       destination = `/trips/${slug}?participantError=${encodeURIComponent(
         describeParticipantUpdateError(error),
@@ -238,7 +255,7 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
     let destination = `/trips/${slug}?cancelled=1`;
 
     try {
-      await updateTripStatus(trip.id, "cancel");
+      await updateTripStatus(tripId, "cancel");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Не удалось отменить поездку";
       destination = `/trips/${slug}?cancelError=${encodeURIComponent(message)}`;
@@ -253,8 +270,25 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
 
       <main className="shell app-content-shell detail-shell">
         {isIndexableTrip(trip) ? (
-          <JsonLd data={getTripJsonLd(trip, { description: describeTrip(trip), image: getTripSocialImage(trip) })} />
+          <JsonLd
+            data={getTripJsonLd(
+              trip,
+              { description: describeTrip(trip), image: getTripSocialImage(trip) },
+              city,
+            )}
+          />
         ) : null}
+        <nav className={tripDetailsStyles.breadcrumbs} aria-label="Хлебные крошки">
+          <Link href="/">BikeTrips</Link>
+          {city ? (
+            <>
+              <span aria-hidden="true">/</span>
+              <Link href={getCityHref(city.slug)}>{city.name}</Link>
+            </>
+          ) : null}
+          <span aria-hidden="true">/</span>
+          <span aria-current="page">{trip.title}</span>
+        </nav>
         <DataNotice source={result.source} error={result.error} />
         {hasFlag(query.joined) && myParticipation ? (
           <Alert title={joinedTitles[myParticipation.status]} tone="success">

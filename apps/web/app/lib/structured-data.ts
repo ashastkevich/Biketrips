@@ -1,5 +1,6 @@
-import type { OrganizerProfile, TripDetail, TripOrganizer } from "@biketrips/domain";
+import type { City, OrganizerProfile, TripDetail, TripOrganizer } from "@biketrips/domain";
 
+import { getCityHref, getCitySeoContent } from "./city-catalog";
 import { getOrganizerHref } from "./organizer-links";
 import { DEFAULT_DESCRIPTION, SITE_NAME, SITE_URL, type SocialImage } from "./site";
 import { getTripHref } from "./trip-links";
@@ -61,6 +62,7 @@ export function getHomeJsonLd(): JsonLd[] {
 export function getTripJsonLd(
   trip: TripDetail,
   { description, image }: { description: string; image: SocialImage },
+  city?: City,
 ): JsonLd[] {
   const url = absoluteUrl(getTripHref(trip));
   const hasCoordinates = trip.startLat !== null && trip.startLng !== null;
@@ -99,7 +101,31 @@ export function getTripJsonLd(
       : {}),
   };
 
-  return [event, breadcrumbs([homeCrumb, { name: trip.title, path: getTripHref(trip) }])];
+  return [
+    event,
+    breadcrumbs([
+      homeCrumb,
+      ...(city ? [{ name: city.name, path: getCityHref(city.slug) }] : []),
+      { name: trip.title, path: getTripHref(trip) },
+    ]),
+  ];
+}
+
+export function getCityJsonLd(city: City): JsonLd[] {
+  const copy = getCitySeoContent(city);
+  const path = getCityHref(city.slug);
+
+  return [
+    {
+      "@context": schemaContext,
+      "@type": "CollectionPage",
+      name: copy.h1,
+      description: copy.description,
+      url: absoluteUrl(path),
+      inLanguage: "ru",
+    },
+    breadcrumbs([homeCrumb, { name: copy.h1, path }]),
+  ];
 }
 
 export function getOrganizerJsonLd(profile: Pick<OrganizerProfile, "id" | "displayName">): JsonLd[] {

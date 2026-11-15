@@ -7,7 +7,7 @@ import type { MouseEvent } from "react";
 import { canRegisterOnSite, type ParticipantStatus, type TripDetail } from "@biketrips/domain";
 
 import { countPendingRequests, formatPendingRequests } from "../lib/participant-groups";
-import { getTripEditHref, getTripHref } from "../lib/trip-links";
+import { getTripEditHref, getTripHref, type TripReturnPath } from "../lib/trip-links";
 import { Button, CapacityIndicator, CloseButton } from "./components";
 import { ExternalRegistration } from "./external-registration";
 import { JoinSignInButton } from "./join-sign-in-button";
@@ -26,7 +26,7 @@ export interface TripDetailsModalProps {
   currentUserId: string | undefined;
   onClose: () => void;
   onJoin?: () => void;
-  returnPath?: "/" | "/profile";
+  returnPath?: TripReturnPath;
   returnScope?: "feed" | "created" | "participating";
   savedChanges?: string[] | null;
   onSavedConfirmationClose?: () => void;
