@@ -71,6 +71,19 @@ try {
           WHERE post.trip_id = trip.id AND post.source_id IS NOT NULL
         )
     `),
+    // These trips lose their organizer row in the attribution backfill. The application
+    // build deployed before that migration cannot read them, so an app rollback would 500.
+    tripsThatWillLoseOrganizerRow: await count(`
+      SELECT count(*)::int AS count
+      FROM trips trip
+      WHERE trip.source <> 'native'
+        AND trip.imported_organizer_id IS NULL
+        AND (
+          SELECT count(DISTINCT post.source_id)
+          FROM imported_posts post
+          WHERE post.trip_id = trip.id
+        ) = 1
+    `),
     placeholderUsersWithUnexpectedDependencies: await count(`
       SELECT count(*)::int AS count
       FROM users rider

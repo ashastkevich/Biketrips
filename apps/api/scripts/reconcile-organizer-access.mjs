@@ -106,6 +106,15 @@ try {
     SELECT md5(COALESCE(string_agg(id::text || ':' || public_slug || ':' || COALESCE(source_url, ''), '|' ORDER BY id), '')) AS value
     FROM trips
   `);
+  // The attribution backfill leaves organizer_id NULL for imported trips with no known
+  // organizer. That is correct data, but the application build deployed before this
+  // migration dereferences trip.organizer unconditionally and returns 500 for those rows.
+  // Rolling the application back is therefore only safe with a NULL-tolerant build.
+  const nullOrganizerTrips = await rows(`
+    SELECT trip.id FROM trips trip
+    WHERE trip.organizer_id IS NULL
+    ORDER BY trip.id
+  `);
 
   const discrepancies = [
     discrepancy("native_without_creator", "blocker", "Native trip has no creator", nativeWithoutCreator.map((row) => row.id)),
@@ -139,6 +148,13 @@ try {
       GROUP BY attribution_status ORDER BY attribution_status
     `),
     publicTripIdentityChecksum: checksum[0].value,
+    rollbackCompatibility: {
+      appRollbackSafe: nullOrganizerTrips.length === 0,
+      tripIdsWithoutOrganizer: nullOrganizerTrips.map((row) => row.id),
+      reason: nullOrganizerTrips.length === 0
+        ? "Every trip still has an organizer row, so the pre-migration application build can read all of them"
+        : "These trips have no organizer row; the pre-migration build dereferences trip.organizer and fails on them. Roll back only to a NULL-tolerant build, or restore the backup",
+    },
     discrepancies,
   };
   await client.query("ROLLBACK");
@@ -152,6 +168,12 @@ try {
   await writeFile(outputPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
   console.log(JSON.stringify(report, null, 2));
   console.log(`Reconciliation report: ${outputPath}`);
+  if (!report.rollbackCompatibility.appRollbackSafe) {
+    console.warn(
+      `WARNING: ${report.rollbackCompatibility.tripIdsWithoutOrganizer.length} trip(s) have no organizer row. ` +
+      "An application rollback to the pre-migration build will fail on them; see the switch runbook.",
+    );
+  }
   if (!report.ok) process.exitCode = 1;
 } finally {
   await client.end();
