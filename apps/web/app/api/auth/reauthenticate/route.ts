@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 
 import { getApiErrorMessage } from "../../../lib/api-error-message";
+import { reauthCookieMaxAgeSeconds, reauthCookieName } from "../../../lib/reauth-cookie";
 import { getServerApiUrl } from "../../../lib/server-api-url";
+import { isSecureRequest } from "../session-cookie";
 
 export async function POST(request: Request) {
   const session = request.headers.get("cookie")?.match(/(?:^|;\s*)biketrips_session=([^;]+)/)?.[1];
@@ -14,7 +16,17 @@ export async function POST(request: Request) {
     cache: "no-store",
   }).catch(() => null);
   if (!response) return NextResponse.json({ message: "Сервис авторизации недоступен" }, { status: 503 });
-  const result = await response.json().catch(() => null) as { reauthToken?: string; message?: unknown } | null;
+  const result = await response.json().catch(() => null) as { reauthToken?: string; expiresIn?: number; message?: unknown } | null;
   if (!response.ok || !result?.reauthToken) return NextResponse.json({ message: getApiErrorMessage(result, "Не удалось подтвердить действие") }, { status: response.status });
-  return NextResponse.json({ reauthToken: result.reauthToken });
+
+  const expiresIn = result.expiresIn ?? reauthCookieMaxAgeSeconds;
+  const next = NextResponse.json({ ok: true, expiresIn });
+  next.cookies.set(reauthCookieName, result.reauthToken, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isSecureRequest(request),
+    path: "/",
+    maxAge: expiresIn,
+  });
+  return next;
 }

@@ -17,6 +17,7 @@ import {
 } from "../../lib/api";
 import { AppTopbar } from "../../lib/app-topbar";
 import { formatDateTime } from "../../lib/labels";
+import { clearReauthToken, readReauthToken } from "../../lib/reauth-cookie";
 import { noIndexMetadata } from "../../lib/site";
 import { getTripHref } from "../../lib/trip-links";
 import { Button, LinkButton } from "../../ui/components";
@@ -107,15 +108,21 @@ async function transferAction(formData: FormData) {
     const result = await transferClubOwnership(id, {
       telegramUsername: value(formData, "telegramUsername"),
       previousOwnerRole: value(formData, "previousOwnerRole") === "admin" ? "admin" : "trip_organizer",
-      reauthToken: value(formData, "reauthToken"),
+      reauthToken: (await readReauthToken()) ?? "",
     });
     token = result.token;
   } catch (error) { back(id, { error: error instanceof Error ? error.message : "Не удалось начать передачу владения" }); }
+  await clearReauthToken();
   back(id, { transferred: "1", inviteToken: token });
 }
 async function archiveAction(formData: FormData) {
   "use server";
-  await runClubAction(value(formData, "id"), () => archiveClub(value(formData, "id"), value(formData, "reauthToken")), "archived");
+  const id = value(formData, "id");
+  try { await archiveClub(id, (await readReauthToken()) ?? ""); } catch (error) {
+    back(id, { error: error instanceof Error ? error.message : "Не удалось архивировать клуб" });
+  }
+  await clearReauthToken();
+  back(id, { saved: "archived" });
 }
 
 export default async function ClubPage({ params, searchParams }: {
@@ -124,6 +131,7 @@ export default async function ClubPage({ params, searchParams }: {
 }) {
   const [{ id }, query, user, cities] = await Promise.all([params, searchParams, getCurrentUser(), getCities()]);
   if (!user) redirect(`/auth/telegram?returnTo=/clubs/${id}`);
+  const reauthConfirmed = Boolean(await readReauthToken());
   const result = await getClub(id);
   if (!result.data) notFound();
   const context = result.data;
@@ -155,10 +163,10 @@ export default async function ClubPage({ params, searchParams }: {
 
     {context.capabilities.canManageClub ? <section className={styles.card}><h2>Настройки клуба</h2><form className={styles.form} action={updateAction}><input type="hidden" name="id" value={id} /><label>Название<input name="displayName" required minLength={2} maxLength={120} defaultValue={club.displayName} /></label><label>Город<select name="cityId" defaultValue={club.cityId ?? ""}><option value="">Не указан</option>{cities.data.map((city) => <option key={city.id} value={city.id}>{city.name}</option>)}</select></label><label>Публичная ссылка<input name="contactUrl" type="url" defaultValue={club.contactUrl ?? ""} /></label><label>Логотип URL<input name="avatarUrl" type="url" defaultValue={club.avatarUrl ?? ""} /></label><label>Описание<textarea name="bio" maxLength={500} defaultValue={club.bio ?? ""} /></label><div><Button type="submit">Сохранить настройки</Button></div></form></section> : null}
 
-    {context.capabilities.canTransferOwnership ? <section className={styles.card}><h2>Передать владение</h2><p className={styles.muted}>Новый владелец должен принять приглашение через подтверждённый Telegram. Текущий владелец останется в выбранной роли.</p><form className={styles.form} action={transferAction}><input type="hidden" name="id" value={id} /><label>Telegram нового владельца<input name="telegramUsername" required /></label><label>Ваша роль после передачи<select name="previousOwnerRole"><option value="admin">Администратор</option><option value="trip_organizer">Организатор поездок</option></select></label><label>Токен повторного подтверждения<input name="reauthToken" required autoComplete="off" /></label><Link className={styles.link} href={`/auth/reauthenticate?returnTo=/clubs/${id}`}>Получить токен по email</Link><div><Button type="submit" tone="secondary">Создать передачу владения</Button></div></form></section> : null}
+    {context.capabilities.canTransferOwnership ? <section className={styles.card}><h2>Передать владение</h2><p className={styles.muted}>Новый владелец должен принять приглашение через подтверждённый Telegram. Текущий владелец останется в выбранной роли.</p><form className={styles.form} action={transferAction}><input type="hidden" name="id" value={id} /><label>Telegram нового владельца<input name="telegramUsername" required /></label><label>Ваша роль после передачи<select name="previousOwnerRole"><option value="admin">Администратор</option><option value="trip_organizer">Организатор поездок</option></select></label>{reauthConfirmed ? <><p className={styles.muted}>Личность подтверждена. Подтверждение действует 10 минут и расходуется один раз.</p><div><Button type="submit" tone="secondary">Создать передачу владения</Button></div></> : <div><LinkButton href={`/auth/reauthenticate?returnTo=/clubs/${id}`} tone="secondary">Подтвердить личность по email</LinkButton></div>}</form></section> : null}
 
     {isManager ? <section className={styles.card}><h2>Журнал действий</h2><p className={styles.muted}>В журнале сохраняются только рабочие события, без токенов, контактов и материалов заявок.</p>{audit.length ? <ul className={styles.list}>{audit.slice(0, 30).map((event) => <li className={styles.item} key={event.id}><div><strong className={styles.audit}>{auditLabels[event.action] ?? "Системное событие"}</strong><p>{formatDateTime(event.createdAt)}{context.membershipRole === "owner" && event.requestId ? ` · ID запроса: ${event.requestId}` : ""}</p></div></li>)}</ul> : <p className={styles.muted}>Событий пока нет.</p>}</section> : null}
 
-    {context.capabilities.canArchive ? <section className={`${styles.card} ${styles.danger}`}><h2>Архивировать клуб</h2><p className={styles.muted}>Поездки и история сохранятся, но новые поездки и изменения будут запрещены.</p><form className={styles.form} action={archiveAction}><input type="hidden" name="id" value={id} /><label>Токен повторного подтверждения<input name="reauthToken" required autoComplete="off" /></label><div><Button type="submit" tone="danger">Архивировать клуб</Button></div></form></section> : null}
+    {context.capabilities.canArchive ? <section className={`${styles.card} ${styles.danger}`}><h2>Архивировать клуб</h2><p className={styles.muted}>Поездки и история сохранятся, но новые поездки и изменения будут запрещены.</p><form className={styles.form} action={archiveAction}><input type="hidden" name="id" value={id} />{reauthConfirmed ? <><p className={styles.muted}>Личность подтверждена. Подтверждение расходуется один раз.</p><div><Button type="submit" tone="danger">Архивировать клуб</Button></div></> : <div><LinkButton href={`/auth/reauthenticate?returnTo=/clubs/${id}`} tone="secondary">Подтвердить личность по email</LinkButton></div>}</form></section> : null}
   </main></>;
 }
