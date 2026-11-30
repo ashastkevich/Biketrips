@@ -1,0 +1,57 @@
+# Runbook: backfill и совместимость organizer access
+
+## Границы
+
+A5 использует expand/backfill/switch. Legacy `organizers.user_id`, `is_claimed`, `trips.imported_organizer_id` и остальные старые поля не удаляются. Contract-миграция в этот сценарий не входит.
+
+Неизвестный организатор сохраняется как `trips.organizer_id = null`. Канал не становится клубом автоматически. При нескольких разных источниках одной поездки `import_source_id` остаётся пустым, а посты получают `needs_review`.
+
+## Локальная последовательность
+
+```bash
+npm run preflight:organizer-access
+npm run migration:run -w @biketrips/api
+npm run reconcile:organizer-access
+npm run test:migration:organizer-access
+TEST_DATABASE_ADMIN_URL='postgres://biketrips:biketrips@localhost:5432/biketrips' npx vitest run apps/api/src/infrastructure/database/organizer-backfill.integration.test.ts
+```
+
+Preflight и reconciliation пишут JSON в `storage/`. Оба выполняются в read-only transaction. Reconciliation возвращает ненулевой код при блокерах; записи `review` не считаются ошибкой переноса, но требуют последующей ручной атрибуции.
+
+## A6: новый импорт и takeover
+
+Новые посты обрабатываются extraction schema v2. Старые сохранённые результаты читаются через `adaptPostExtraction()`. Contact/registration не становятся организатором без явной роли; канал не подставляется вместо unknown. Resolver не создаёт memberships и не подтверждает владение.
+
+Перед controlled backfill выполнить:
+
+```bash
+npm run shadow:organizer-resolution
+npm run reconcile:organizer-access
+```
+
+Shadow-отчёт сохраняется в `storage/import-reports/`. Каждый пост выполняется в отдельном savepoint, а внешняя транзакция откатывается: временные профили resolver не сохраняются. Поля `changed` и `errors` обязательны к разбору; shadow-расхождения не применяются автоматически.
+
+Admin подтверждает атрибуцию через `POST /admin/imported-posts/:id/attribution`. Owner/admin клуба вызывает `POST /trips/:id/take-over`. После takeover `source_sync_mode=compare`; изменения и отмены источника сохраняются в `imported_posts.source_revision`, но не перезаписывают поездку. Применение или отклонение выполняется через `POST /trips/:id/source-sync/review`; внешняя регистрация и source URL сохраняются.
+
+## Критерии перед switch
+
+- Все `blocker` расхождения разрешены по ID, а не только по aggregate count.
+- Повторный backfill не меняет количество leaders, aliases и identities.
+- `publicTripIdentityChecksum` совпадает с контрольным снимком тех же исходных данных.
+- Проверены карточки native person, imported person, club + leader, channel, unknown.
+- Сохранены slug, source URL, participants и файлы.
+- На production-like копии измерены длительность и locks; backup restore выполнен отдельно.
+
+## Rollback до contract
+
+Backfill migration `1739900000000` намеренно имеет неразрушающий `down()`: перенесённые связи и nullable organizer сохраняются. Legacy колонки не изменяются, поэтому предыдущая версия приложения продолжает читать их.
+
+При откате приложения:
+
+1. Остановить несовместимые writers, если они появятся в следующих релизах.
+2. Вернуть предыдущую версию кода штатным способом.
+3. Не удалять memberships, leaders, aliases, identities, audit и новые trip links.
+4. Повторить reconciliation и выборочную проверку карточек.
+5. Зафиксировать расхождения и не запускать contract.
+
+Автоматический `down()` не заменяет backup/restore. Contract и удаление legacy-полей требуют отдельного явного подтверждения пользователя.
