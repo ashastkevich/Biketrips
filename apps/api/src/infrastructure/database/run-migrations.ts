@@ -1,5 +1,7 @@
-import { appDataSource } from "./data-source.js";
+import { createMigrationDataSource } from "./migration-timeouts.js";
 
-await appDataSource.initialize();
-await appDataSource.runMigrations();
-await appDataSource.destroy();
+const dataSource = createMigrationDataSource();
+
+await dataSource.initialize();
+await dataSource.runMigrations();
+await dataSource.destroy();

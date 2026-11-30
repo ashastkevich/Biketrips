@@ -19,6 +19,8 @@ TEST_DATABASE_ADMIN_URL='postgres://biketrips:biketrips@localhost:5432/biketrips
 
 Preflight и reconciliation пишут JSON в `storage/`. Оба выполняются в read-only transaction.
 
+`migration:run` и `migration:revert` работают с `lock_timeout=5s` и `statement_timeout=5min` (переменные `MIGRATION_LOCK_TIMEOUT` и `MIGRATION_STATEMENT_TIMEOUT`). Короткий lock_timeout не даёт `ALTER TABLE` встать в очередь за длинным запросом и заблокировать всех читателей; если миграция не взяла блокировку, она падает и её повторяют, а не подвешивает базу.
+
 Preflight — гейт, а не только отчёт: он возвращает ненулевой код и перечисляет ID по блокерам. Блокеры: профили с одинаковым Telegram-handle без учёта регистра, native-поездка без существующего пользователя-создателя, placeholder-пользователь с участниками или Telegram-аккаунтом. Их нужно разобрать до миграции, а не после.
 
 Reconciliation сравнивает себя со снимком preflight, переданным в `ORGANIZER_ACCESS_BASELINE`: контрольная сумма идентификаторов, слагов и source URL, а также счётчики поездок, участников, листа ожидания, файлов маршрутов и импортированных постов. Уменьшение любого счётчика или изменение суммы — блокер. Без baseline отчёт помечает `baseline_not_compared` со severity `review`: сохранность в этом прогоне не проверялась.
