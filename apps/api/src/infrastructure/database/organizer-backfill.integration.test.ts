@@ -5,6 +5,7 @@ import { DataSource, type DataSourceOptions, type QueryRunner } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { appDataSource } from "./data-source.js";
+import { BackfillOrganizerOwnerMemberships1739600000000 } from "./migrations/1739600000000-BackfillOrganizerOwnerMemberships.js";
 import { BackfillOrganizerTripAttribution1739900000000 } from "./migrations/1739900000000-BackfillOrganizerTripAttribution.js";
 
 const adminUrlValue = process.env.TEST_DATABASE_ADMIN_URL;
@@ -203,5 +204,106 @@ describeDatabase("Organizer attribution backfill", () => {
       (SELECT count(*)::int FROM trip_leaders) AS leaders,
       (SELECT count(*)::int FROM organizer_aliases) AS aliases,
       (SELECT count(*)::int FROM organizer_external_identities) AS identities`))[0]).toEqual(countsBefore);
+  }, 60_000);
+
+  it("leaves takeovers, reviewed attribution and revoked leaderships alone on a repeated run", async () => {
+    const migration = new BackfillOrganizerTripAttribution1739900000000();
+    const runner = {
+      query: (sql: string, parameters?: unknown[]) => dataSource.query(sql, parameters),
+    } as QueryRunner;
+    const ownerUserId = await insertUser("Taking club owner");
+    const leaderUserId = await insertUser("Former leader");
+    const channelUserId = await insertUser("Rerun channel placeholder");
+    const personId = await insertOrganizer(leaderUserId, "Former leader", "person", false, "former_leader");
+    const channelId = await insertOrganizer(channelUserId, "Rerun channel", "channel", false);
+    const cityId = (await dataSource.query(`SELECT id FROM cities WHERE slug = 'moscow'`))[0].id;
+    const sourceId = (await dataSource.query(
+      `INSERT INTO import_sources (handle, title, organizer_id, city_id)
+       VALUES ('rerun-source', 'Rerun source', $1, $2) RETURNING id`,
+      [channelId, cityId],
+    ))[0].id;
+    const tripId = await insertTrip(channelId, personId, "rerun-ride");
+    await insertPost(sourceId, tripId, 101);
+
+    // First run switches the still-legacy trip and records its historical leader.
+    await migration.up(runner);
+    expect((await dataSource.query(
+      `SELECT management_mode, source_sync_mode FROM trips WHERE id = $1`, [tripId],
+    ))[0]).toEqual({ management_mode: "platform", source_sync_mode: "automatic" });
+
+    // The club takes the trip over, an admin resolves attribution, the leader is revoked.
+    await dataSource.query(
+      `UPDATE trips SET management_mode = 'organizer', source_sync_mode = 'compare', created_by_user_id = $2
+       WHERE id = $1`,
+      [tripId, ownerUserId],
+    );
+    await dataSource.query(
+      `UPDATE imported_posts SET attribution_status = 'resolved', attribution_reviewed_at = now(),
+        attribution_reviewed_by_user_id = $2 WHERE trip_id = $1`,
+      [tripId, ownerUserId],
+    );
+    await dataSource.query(
+      `UPDATE trip_leaders SET status = 'revoked', revoked_at = now(), revoked_by_user_id = $2
+       WHERE trip_id = $1 AND person_organizer_id = $3`,
+      [tripId, ownerUserId, personId],
+    );
+
+    await migration.up(runner);
+
+    expect((await dataSource.query(
+      `SELECT management_mode, source_sync_mode, created_by_user_id, organizer_id, import_source_id
+       FROM trips WHERE id = $1`, [tripId],
+    ))[0]).toEqual({
+      management_mode: "organizer",
+      source_sync_mode: "compare",
+      created_by_user_id: ownerUserId,
+      organizer_id: personId,
+      import_source_id: sourceId,
+    });
+    expect((await dataSource.query(
+      `SELECT attribution_status FROM imported_posts WHERE trip_id = $1`, [tripId],
+    ))[0].attribution_status).toBe("resolved");
+    expect(await dataSource.query(
+      `SELECT status FROM trip_leaders WHERE trip_id = $1 AND person_organizer_id = $2`,
+      [tripId, personId],
+    )).toEqual([{ status: "revoked" }]);
+  }, 60_000);
+
+  it("reverts only the owner memberships and claim stamps the backfill created", async () => {
+    const migration = new BackfillOrganizerOwnerMemberships1739600000000();
+    const runner = {
+      query: (sql: string, parameters?: unknown[]) => dataSource.query(sql, parameters),
+    } as QueryRunner;
+    const backfilled = (await dataSource.query(
+      `SELECT entity_id FROM organizer_access_backfill
+       WHERE entity_type = 'organizer_membership' LIMIT 1`,
+    ))[0]?.entity_id;
+    expect(backfilled).toBeTruthy();
+
+    // A club claims its profile through the application after the switch.
+    const applicationUserId = await insertUser("Application owner");
+    const applicationOrganizerId = await insertOrganizer(applicationUserId, "Application club", "club", true);
+    await dataSource.query(
+      `UPDATE organizers SET claimed_at = now() WHERE id = $1`, [applicationOrganizerId],
+    );
+    const applicationMembershipId = (await dataSource.query(
+      `INSERT INTO organizer_memberships (organizer_id, user_id, role, status, created_by_user_id)
+       VALUES ($1, $2, 'owner', 'active', $2) RETURNING id`,
+      [applicationOrganizerId, applicationUserId],
+    ))[0].id;
+
+    await migration.down(runner);
+
+    expect(await dataSource.query(
+      `SELECT id FROM organizer_memberships WHERE id = $1`, [applicationMembershipId],
+    )).toEqual([{ id: applicationMembershipId }]);
+    expect((await dataSource.query(
+      `SELECT claimed_at FROM organizers WHERE id = $1`, [applicationOrganizerId],
+    ))[0].claimed_at).not.toBeNull();
+    expect(await dataSource.query(
+      `SELECT id FROM organizer_memberships WHERE id = $1`, [backfilled],
+    )).toEqual([]);
+
+    await migration.up(runner);
   }, 60_000);
 });

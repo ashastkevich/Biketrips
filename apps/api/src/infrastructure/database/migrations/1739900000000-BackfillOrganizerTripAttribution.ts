@@ -4,6 +4,11 @@ import type { MigrationInterface, QueryRunner } from "typeorm";
  * Switches existing trips to the expanded attribution model without deleting legacy fields.
  * Only explicit, existing person identities become historical leaders. Channels, missing
  * sources and null attributions remain reviewable instead of being guessed or merged.
+ *
+ * Every statement is guarded by "not switched yet" (`management_mode IS NULL`) or by
+ * "no row exists at all", so a repeated run is a no-op instead of a second switch.
+ * Without those guards the operators would converge back to the legacy state and undo
+ * takeovers, manual attributions and revoked leaderships made after the first run.
  */
 export class BackfillOrganizerTripAttribution1739900000000 implements MigrationInterface {
   name = "BackfillOrganizerTripAttribution1739900000000";
@@ -21,11 +26,11 @@ export class BackfillOrganizerTripAttribution1739900000000 implements MigrationI
         source_sync_mode = NULL
       FROM organizers organizer
       WHERE trip.source = 'native'
+        AND trip.management_mode IS NULL
         AND organizer.id = trip.organizer_id
         AND (
           trip.created_by_user_id IS DISTINCT FROM organizer.user_id
           OR trip.import_source_id IS NOT NULL
-          OR trip.management_mode IS DISTINCT FROM 'organizer'
           OR trip.source_sync_mode IS NOT NULL
         )
     `);
@@ -57,10 +62,10 @@ export class BackfillOrganizerTripAttribution1739900000000 implements MigrationI
       FROM legacy_trip legacy
       LEFT JOIN organizers imported ON imported.id = legacy.imported_organizer_id
       WHERE trip.id = legacy.trip_id
+        AND trip.management_mode IS NULL
         AND (
           trip.import_source_id IS DISTINCT FROM legacy.source_id
           OR trip.created_by_user_id IS NOT NULL
-          OR trip.management_mode IS DISTINCT FROM 'platform'
           OR trip.source_sync_mode IS DISTINCT FROM 'automatic'
           OR trip.organizer_id IS DISTINCT FROM CASE
             WHEN imported.kind IN ('person', 'club') THEN imported.id
@@ -83,11 +88,11 @@ export class BackfillOrganizerTripAttribution1739900000000 implements MigrationI
         END
       FROM organizers imported
       WHERE trip.source <> 'native'
+        AND trip.management_mode IS NULL
         AND imported.id = trip.imported_organizer_id
         AND imported.kind IN ('person', 'club')
         AND (
           trip.created_by_user_id IS NOT NULL
-          OR trip.management_mode IS DISTINCT FROM 'platform'
           OR trip.source_sync_mode IS DISTINCT FROM 'automatic'
           OR trip.organizer_id IS DISTINCT FROM imported.id
         )
@@ -98,11 +103,20 @@ export class BackfillOrganizerTripAttribution1739900000000 implements MigrationI
         trip_id, person_organizer_id, status, is_primary, is_public,
         can_manage, source, accepted_at
       )
-      SELECT trip.id, imported.id, 'active', true, true, false, 'telegram_import', trip.created_at
+      SELECT trip.id, imported.id, 'active',
+        NOT EXISTS (
+          SELECT 1 FROM trip_leaders existing
+          WHERE existing.trip_id = trip.id AND existing.status = 'active' AND existing.is_primary = true
+        ),
+        true, false, 'telegram_import', trip.created_at
       FROM trips trip
       INNER JOIN organizers imported ON imported.id = trip.imported_organizer_id
       WHERE trip.source <> 'native'
         AND imported.kind = 'person'
+        AND NOT EXISTS (
+          SELECT 1 FROM trip_leaders existing
+          WHERE existing.trip_id = trip.id AND existing.person_organizer_id = imported.id
+        )
       ON CONFLICT DO NOTHING
     `);
 
@@ -140,6 +154,10 @@ export class BackfillOrganizerTripAttribution1739900000000 implements MigrationI
         true, false, 'telegram_import', trip.created_at
       FROM unique_people people
       INNER JOIN trips trip ON trip.id = people.trip_id
+      WHERE NOT EXISTS (
+        SELECT 1 FROM trip_leaders existing
+        WHERE existing.trip_id = people.trip_id AND existing.person_organizer_id = people.person_id
+      )
       ON CONFLICT DO NOTHING
     `);
 
@@ -155,6 +173,7 @@ export class BackfillOrganizerTripAttribution1739900000000 implements MigrationI
       FROM trips trip
       LEFT JOIN organizers imported ON imported.id = trip.imported_organizer_id
       WHERE post.trip_id = trip.id
+        AND post.attribution_reviewed_at IS NULL
         AND post.attribution_status IS DISTINCT FROM CASE
           WHEN trip.import_source_id IS NULL THEN 'needs_review'
           WHEN imported.id IS NULL THEN 'unknown'
