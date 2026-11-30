@@ -34,6 +34,40 @@ await client.connect();
 try {
   await client.query("BEGIN READ ONLY");
 
+  // Usernames are matched case-insensitively by the backfill but stored case-sensitively.
+  // Two profiles sharing a lowercased handle make leader attribution a coin flip, so they
+  // have to be resolved by a human before the migration runs.
+  const duplicateUsernames = await rows(`
+    SELECT lower(telegram_username) AS username,
+      array_agg(id::text ORDER BY id) AS organizer_ids,
+      array_agg(kind ORDER BY id) AS kinds
+    FROM organizers
+    WHERE telegram_username IS NOT NULL
+    GROUP BY lower(telegram_username)
+    HAVING count(*) > 1
+    ORDER BY lower(telegram_username)
+  `);
+  const nativeWithoutCreator = await rows(`
+    SELECT trip.id FROM trips trip
+    LEFT JOIN organizers organizer ON organizer.id = trip.organizer_id
+    LEFT JOIN users rider ON rider.id = organizer.user_id
+    WHERE trip.source = 'native' AND rider.id IS NULL
+    ORDER BY trip.id
+  `);
+  const placeholderUsersWithDependencies = await rows(`
+    SELECT rider.id FROM users rider
+    WHERE EXISTS (
+      SELECT 1 FROM organizers organizer
+      WHERE organizer.user_id = rider.id AND organizer.is_claimed = false
+    )
+    AND (
+      EXISTS (SELECT 1 FROM trip_participants item WHERE item.user_id = rider.id)
+      OR EXISTS (SELECT 1 FROM waitlist_entries item WHERE item.user_id = rider.id)
+      OR EXISTS (SELECT 1 FROM telegram_accounts item WHERE item.user_id = rider.id)
+    )
+    ORDER BY rider.id
+  `);
+
   const report = {
     generatedAt: new Date().toISOString(),
     organizers: await rows(`
@@ -42,15 +76,8 @@ try {
       GROUP BY kind, is_claimed
       ORDER BY kind, is_claimed
     `),
-    duplicateTelegramUsernameGroups: await count(`
-      SELECT count(*)::int AS count FROM (
-        SELECT lower(telegram_username)
-        FROM organizers
-        WHERE telegram_username IS NOT NULL
-        GROUP BY lower(telegram_username)
-        HAVING count(*) > 1
-      ) duplicates
-    `),
+    duplicateTelegramUsernameGroups: duplicateUsernames.length,
+    duplicateTelegramUsernames: duplicateUsernames,
     importedTripsByAttribution: await rows(`
       SELECT
         source,
@@ -84,19 +111,7 @@ try {
           WHERE post.trip_id = trip.id
         ) = 1
     `),
-    placeholderUsersWithUnexpectedDependencies: await count(`
-      SELECT count(*)::int AS count
-      FROM users rider
-      WHERE EXISTS (
-        SELECT 1 FROM organizers organizer
-        WHERE organizer.user_id = rider.id AND organizer.is_claimed = false
-      )
-      AND (
-        EXISTS (SELECT 1 FROM trip_participants item WHERE item.user_id = rider.id)
-        OR EXISTS (SELECT 1 FROM waitlist_entries item WHERE item.user_id = rider.id)
-        OR EXISTS (SELECT 1 FROM telegram_accounts item WHERE item.user_id = rider.id)
-      )
-    `),
+    placeholderUsersWithUnexpectedDependencies: placeholderUsersWithDependencies.length,
     channelOrganizersUsedAsImportedOrganizer: await count(`
       SELECT count(*)::int AS count
       FROM trips trip
@@ -112,14 +127,41 @@ try {
         HAVING count(*) > 1
       ) duplicates
     `),
-    nativeTripsWithoutExistingCreator: await count(`
-      SELECT count(*)::int AS count
-      FROM trips trip
-      LEFT JOIN organizers organizer ON organizer.id = trip.organizer_id
-      LEFT JOIN users rider ON rider.id = organizer.user_id
-      WHERE trip.source = 'native' AND rider.id IS NULL
-    `),
+    nativeTripsWithoutExistingCreator: nativeWithoutCreator.length,
+    // Baseline for reconcile: the same checksum and counts must survive the migration.
+    publicTripIdentityChecksum: (await rows(`
+      SELECT md5(COALESCE(string_agg(id::text || ':' || public_slug || ':' || COALESCE(source_url, ''), '|' ORDER BY id), '')) AS value
+      FROM trips
+    `))[0].value,
+    preservationCounts: {
+      trips: await count("SELECT count(*)::int AS count FROM trips"),
+      tripParticipants: await count("SELECT count(*)::int AS count FROM trip_participants"),
+      waitlistEntries: await count("SELECT count(*)::int AS count FROM waitlist_entries"),
+      routeFiles: await count("SELECT count(*)::int AS count FROM route_files"),
+      importedPosts: await count("SELECT count(*)::int AS count FROM imported_posts"),
+    },
   };
+
+  const blockers = [
+    {
+      key: "duplicate_telegram_username",
+      reason: "Profiles share a case-insensitive Telegram handle; leader attribution would be arbitrary",
+      ids: duplicateUsernames.map((row) => row.username),
+    },
+    {
+      key: "native_trip_without_creator",
+      reason: "Native trip has no existing user behind its organizer",
+      ids: nativeWithoutCreator.map((row) => row.id),
+    },
+    {
+      key: "placeholder_user_with_dependencies",
+      reason: "Unclaimed placeholder user owns participants, waitlist entries or a Telegram account",
+      ids: placeholderUsersWithDependencies.map((row) => row.id),
+    },
+  ].filter((item) => item.ids.length > 0);
+
+  report.ok = blockers.length === 0;
+  report.blockers = blockers;
 
   await client.query("ROLLBACK");
 
@@ -133,6 +175,16 @@ try {
 
   console.log(JSON.stringify(report, null, 2));
   console.log(`Preflight report: ${outputPath}`);
+  if (report.tripsThatWillLoseOrganizerRow > 0) {
+    console.warn(
+      `WARNING: ${report.tripsThatWillLoseOrganizerRow} trip(s) will have no organizer row after the backfill. ` +
+      "Deploy a NULL-tolerant build before migrating; see the switch runbook.",
+    );
+  }
+  if (!report.ok) {
+    console.error(`Preflight blocked: ${blockers.map((item) => item.key).join(", ")}. Resolve the listed ids first.`);
+    process.exitCode = 1;
+  }
 } finally {
   await client.end();
 }
