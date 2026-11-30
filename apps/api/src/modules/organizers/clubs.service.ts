@@ -199,15 +199,23 @@ export class ClubsService {
     }));
   }
 
-  async listAudit(id: string, actor: OrganizerAccessActor) {
+  async listAudit(id: string, actor: OrganizerAccessActor, options: { limit?: number; offset?: number } = {}) {
     const membership = await this.requireMembership(this.dataSource.manager, id, actor, ["owner", "admin"]);
+    const integer = (value: number | undefined, fallback: number) =>
+      Number.isFinite(value) ? Math.trunc(value as number) : fallback;
+    const limit = Math.min(Math.max(integer(options.limit, 50), 1), 200);
+    const offset = Math.max(integer(options.offset, 0), 0);
+    // The role filter belongs in the query: filtering after `take` would silently shorten
+    // a page for admins whenever non-operational events sit among the newest rows.
     const events = await this.dataSource.getRepository(AuditEventEntity).find({
-      where: { organizerId: id },
+      where: membership.role === "owner"
+        ? { organizerId: id }
+        : { organizerId: id, action: In([...operationalAuditActions]) },
       order: { createdAt: "DESC" },
-      take: 200,
+      take: limit,
+      skip: offset,
     });
     return events
-      .filter((event) => membership.role === "owner" || operationalAuditActions.has(event.action))
       .map((event) => ({
         id: event.id,
         action: event.action,

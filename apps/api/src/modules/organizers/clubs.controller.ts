@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from "@nestjs/common";
@@ -81,8 +82,16 @@ export class ClubsController {
   @Get(":id/audit")
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  audit(@Param("id", new ParseUUIDPipe()) id: string, @Req() request: { user: OrganizerAccessActor }) {
-    return this.clubsService.listAudit(id, request.user);
+  audit(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Req() request: { user: OrganizerAccessActor },
+    @Query("limit") limit?: string,
+    @Query("offset") offset?: string,
+  ) {
+    return this.clubsService.listAudit(id, request.user, {
+      limit: Number(limit),
+      offset: Number(offset),
+    });
   }
 
   @Post(":id/invitations")

@@ -426,8 +426,8 @@ export async function getClubMembers(id: string): Promise<ClubMember[]> {
   return (await createClient({ requireUserSession: true })).listClubMembers(id);
 }
 
-export async function getClubAudit(id: string): Promise<ClubAuditEvent[]> {
-  return (await createClient({ requireUserSession: true })).listClubAudit(id);
+export async function getClubAudit(id: string, params: { limit?: number; offset?: number } = {}): Promise<ClubAuditEvent[]> {
+  return (await createClient({ requireUserSession: true })).listClubAudit(id, params);
 }
 
 export async function inviteClubMember(id: string, input: ClubInvitationInput): Promise<ClubInvitationPreview & { token: string }> {

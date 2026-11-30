@@ -307,8 +307,12 @@ export class BikeTripsApiClient {
     return this.get<ClubMember[]>(`/organizers/${encodeURIComponent(id)}/members`, true);
   }
 
-  async listClubAudit(id: string): Promise<ClubAuditEvent[]> {
-    return this.get<ClubAuditEvent[]>(`/organizers/${encodeURIComponent(id)}/audit`, true);
+  async listClubAudit(id: string, params: { limit?: number; offset?: number } = {}): Promise<ClubAuditEvent[]> {
+    const query = new URLSearchParams();
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    const suffix = query.toString() ? `?${query.toString()}` : "";
+    return this.get<ClubAuditEvent[]>(`/organizers/${encodeURIComponent(id)}/audit${suffix}`, true);
   }
 
   async createClubInvitation(

@@ -227,6 +227,29 @@ describeDatabase("ClubsService PostgreSQL integration", () => {
     expect(archived.archivedAt).toBeTruthy();
   });
 
+  it("pages the audit journal and keeps the admin view complete across pages", async () => {
+    const owner = await createUser("Paging owner");
+    const admin = await createUser("Paging admin");
+    const club = await service.createClub(actor(owner.id), { displayName: "Paging club" });
+    const adminInvite = await service.createInvitation(club.organizer.id, actor(owner.id), { role: "admin", userId: admin.id });
+    await service.acceptInvitation(adminInvite.token, actor(admin.id));
+    for (let index = 0; index < 5; index += 1) {
+      await service.updateClub(club.organizer.id, actor(owner.id), { bio: `Версия ${index}` });
+    }
+
+    const firstPage = await service.listAudit(club.organizer.id, actor(owner.id), { limit: 2 });
+    const secondPage = await service.listAudit(club.organizer.id, actor(owner.id), { limit: 2, offset: 2 });
+    expect(firstPage).toHaveLength(2);
+    expect(secondPage).toHaveLength(2);
+    expect(firstPage.map((event) => event.id).filter((id) => secondPage.some((event) => event.id === id))).toEqual([]);
+
+    // club.created is not operational: an admin must still get a full page of allowed events.
+    const adminPage = await service.listAudit(club.organizer.id, actor(admin.id), { limit: 3 });
+    expect(adminPage).toHaveLength(3);
+    expect(adminPage.every((event) => event.action !== "club.created")).toBe(true);
+    expect(await service.listAudit(club.organizer.id, actor(owner.id), { limit: 0 })).toHaveLength(1);
+  });
+
   it("scopes the audit journal and removes sensitive legacy metadata", async () => {
     const owner = await createUser("Audit owner");
     const admin = await createUser("Audit admin");
