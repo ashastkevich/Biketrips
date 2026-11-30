@@ -5,9 +5,7 @@ import {
   ConflictException,
   HttpException,
   HttpStatus,
-  Inject,
   Injectable,
-  Optional,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
@@ -20,7 +18,7 @@ import { EmailAuthCodeEntity } from "../../infrastructure/database/entities/emai
 import { TelegramAccountEntity } from "../../infrastructure/database/entities/telegram-account.entity.js";
 import { TelegramLoginNonceEntity } from "../../infrastructure/database/entities/telegram-login-nonce.entity.js";
 import { UserEntity } from "../../infrastructure/database/entities/user.entity.js";
-import { ImportedOrganizersService } from "../organizers/imported-organizers.service.js";
+import { issueSensitiveActionToken } from "./sensitive-action.js";
 
 export type TokenPayload = {
   sub: string;
@@ -115,9 +113,6 @@ export class AuthService {
     private readonly telegramLoginNoncesRepository?: Repository<TelegramLoginNonceEntity>,
     @InjectRepository(UserEntity)
     private readonly usersRepository?: Repository<UserEntity>,
-    @Optional()
-    @Inject(ImportedOrganizersService)
-    private readonly importedOrganizers?: ImportedOrganizersService,
   ) {}
 
   issueToken(payload: TokenPayload): { accessToken: string; tokenType: "Bearer" } {
@@ -254,7 +249,10 @@ export class AuthService {
     return this.issueUserToken(user);
   }
 
-  async requestTelegramLogin(authorizationHeader?: string): Promise<{
+  async requestTelegramLogin(
+    authorizationHeader?: string,
+    purpose: "login" | "sensitive_action" = "login",
+  ): Promise<{
     loginId: string;
     pollToken: string;
     botUrl: string;
@@ -270,6 +268,9 @@ export class AuthService {
     }
 
     const currentUser = await this.findCurrentUser(authorizationHeader);
+    if (purpose === "sensitive_action" && !currentUser) {
+      throw new BadRequestException("Для повторного подтверждения необходимо войти в аккаунт");
+    }
     const startToken = randomBase64Url();
     const pollToken = randomBase64Url();
     const expiresAt = new Date(Date.now() + TELEGRAM_LOGIN_TTL_MINUTES * 60 * 1000);
@@ -278,6 +279,7 @@ export class AuthService {
         startTokenHash: hashTelegramLoginToken(startToken),
         pollTokenHash: hashTelegramLoginToken(pollToken),
         requestedUserId: currentUser?.id ?? null,
+        purpose,
         status: "pending",
         expiresAt,
       }),
@@ -296,7 +298,10 @@ export class AuthService {
     pollToken: string;
   }): Promise<
     | { status: "pending" | "expired" | "consumed"; expiresAt?: string }
-    | ({ status: "confirmed" } & { accessToken: string; tokenType: "Bearer" })
+    | ({ status: "confirmed"; tokenType: "Bearer" } & (
+      | { accessToken: string; reauthToken?: undefined; expiresIn?: undefined }
+      | { reauthToken: string; expiresIn: number; accessToken?: undefined }
+    ))
   > {
     if (
       !this.telegramLoginNoncesRepository ||
@@ -334,8 +339,20 @@ export class AuthService {
 
     return {
       status: "confirmed",
-      ...(await this.issueUserToken(user)),
+      ...(nonce.purpose === "sensitive_action"
+        ? issueSensitiveActionToken(user.id)
+        : await this.issueUserToken(user)),
     };
+  }
+
+  async reauthenticateWithEmail(
+    input: { email: string; code: string },
+    authorizationHeader: string,
+  ): Promise<{ reauthToken: string; tokenType: "Bearer"; expiresIn: number }> {
+    const currentUser = await this.findCurrentUser(authorizationHeader);
+    if (!currentUser) throw new BadRequestException("Для повторного подтверждения необходимо войти в аккаунт");
+    await this.verifyEmailCode(input, authorizationHeader);
+    return issueSensitiveActionToken(currentUser.id);
   }
 
   async confirmTelegramLogin(
@@ -441,8 +458,7 @@ export class AuthService {
     account.user = user;
     account.userId = user.id;
     await this.telegramAccountsRepository.save(account);
-    // Telegram vouches for the username, so a profile the importer made for it is theirs.
-    await this.importedOrganizers?.claim(user.id, username);
+    // Login proves only the stable Telegram account. Organizer access requires a separate A7 claim transaction.
 
     nonce.status = "confirmed";
     nonce.confirmedUserId = user.id;

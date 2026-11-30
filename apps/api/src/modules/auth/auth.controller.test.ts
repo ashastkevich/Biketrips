@@ -25,7 +25,7 @@ describe("AuthController", () => {
       expiresAt: "2099-08-16T12:00:00.000Z",
     });
 
-    expect(authService.requestTelegramLogin).toHaveBeenCalledWith("Bearer current-token");
+    expect(authService.requestTelegramLogin).toHaveBeenCalledWith("Bearer current-token", undefined);
   });
 
   it("delegates Telegram status and confirmation requests", async () => {

@@ -68,6 +68,7 @@ describe("AuthService Telegram login", () => {
 
     expect(result.status).toBe("confirmed");
     if (result.status !== "confirmed") throw new Error("Expected confirmed login");
+    if (!result.accessToken) throw new Error("Expected access token");
     const payload = jwt.verify(result.accessToken, "test-secret");
     expect(payload).toMatchObject({
       name: "Alex",
@@ -113,6 +114,7 @@ describe("AuthService Telegram login", () => {
 
     expect(result.status).toBe("confirmed");
     if (result.status !== "confirmed") throw new Error("Expected confirmed login");
+    if (!result.accessToken) throw new Error("Expected access token");
     const payload = jwt.verify(result.accessToken, "test-secret");
 
     expect(payload).toMatchObject({
@@ -712,6 +714,7 @@ function createTelegramAuthService() {
     startTokenHash: string;
     pollTokenHash: string;
     requestedUserId: string | null;
+    purpose: "login" | "sensitive_action";
     status: "pending" | "confirmed" | "consumed";
     confirmedUserId: string | null;
     expiresAt: Date;
@@ -779,6 +782,7 @@ function createTelegramAuthService() {
       startTokenHash: input.startTokenHash ?? "",
       pollTokenHash: input.pollTokenHash ?? "",
       requestedUserId: input.requestedUserId ?? null,
+      purpose: input.purpose ?? "login",
       status: input.status ?? "pending",
       confirmedUserId: input.confirmedUserId ?? null,
       expiresAt: input.expiresAt ?? new Date(),
@@ -824,3 +828,57 @@ function createTelegramAuthService() {
 function extractStartParam(botUrl: string): string {
   return new URL(botUrl).searchParams.get("start") ?? "";
 }
+
+
+describe("AuthService recent reauthentication", () => {
+  afterEach(() => {
+    process.env.NODE_ENV = originalNodeEnv;
+    process.env.JWT_SECRET = originalJwtSecret;
+    restoreEmailDeliveryEnv();
+  });
+
+  it("returns a sensitive-action token after a fresh email code", async () => {
+    process.env.NODE_ENV = "development";
+    process.env.JWT_SECRET = "test-secret";
+    const { service, users } = createEmailAuthService();
+    users.push(createTestUser({ id: "user-reauth", name: "Owner" }));
+    const accessToken = jwt.sign({ sub: "user-reauth", role: "user" }, "test-secret");
+    const request = await service.requestEmailCode({ email: "owner@example.com" });
+
+    const result = await service.reauthenticateWithEmail(
+      { email: "owner@example.com", code: request.devCode ?? "" },
+      `Bearer ${accessToken}`,
+    );
+    const payload = jwt.verify(result.reauthToken, "test-secret");
+    expect(result.expiresIn).toBe(600);
+    expect(payload).toMatchObject({ sub: "user-reauth", purpose: "sensitive_action" });
+    expect(payload).not.toHaveProperty("role");
+  });
+
+  it("returns a sensitive-action token instead of access token for Telegram reauthentication", async () => {
+    process.env.TELEGRAM_BOT_TOKEN = botToken;
+    process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME = "biketrips_bot";
+    process.env.JWT_SECRET = "test-secret";
+    const { service, users } = createTelegramAuthService();
+    users.push(createTestUser({ id: "user-reauth", name: "Owner" }));
+    const accessToken = jwt.sign({ sub: "user-reauth", role: "user" }, "test-secret");
+    const request = await service.requestTelegramLogin(`Bearer ${accessToken}`, "sensitive_action");
+    await service.confirmTelegramLogin({
+      startParam: extractStartParam(request.botUrl),
+      telegramId: "123456789",
+      username: "owner",
+    }, `Bearer ${botToken}`);
+
+    const result = await service.getTelegramLoginStatus({
+      loginId: request.loginId,
+      pollToken: request.pollToken,
+    });
+    expect(result.status).toBe("confirmed");
+    if (result.status !== "confirmed" || !result.reauthToken) throw new Error("Expected reauth token");
+    expect(result.accessToken).toBeUndefined();
+    expect(jwt.verify(result.reauthToken, "test-secret")).toMatchObject({
+      sub: "user-reauth",
+      purpose: "sensitive_action",
+    });
+  });
+});

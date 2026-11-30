@@ -9,6 +9,12 @@ import type { TokenPayload } from "./auth.service.js";
 import { getClientIp, type ClientIpRequest } from "./client-ip.js";
 import { JwtAuthGuard } from "./jwt-auth.guard.js";
 
+class TelegramLoginRequestDto {
+  @IsOptional()
+  @IsIn(["login", "sensitive_action"])
+  purpose?: "login" | "sensitive_action";
+}
+
 class TelegramLoginStatusDto {
   @IsString()
   loginId!: string;
@@ -84,8 +90,11 @@ export class AuthController {
   constructor(@Inject(AuthService) private readonly authService: AuthService) {}
 
   @Post("telegram/request")
-  async requestTelegramLogin(@Req() request: { headers: { authorization?: string } }) {
-    return this.authService.requestTelegramLogin(request.headers.authorization);
+  async requestTelegramLogin(
+    @Req() request: { headers: { authorization?: string } },
+    @Body() dto: TelegramLoginRequestDto = {},
+  ) {
+    return this.authService.requestTelegramLogin(request.headers.authorization, dto.purpose);
   }
 
   @Post("telegram/status")
@@ -112,6 +121,16 @@ export class AuthController {
     @Headers("authorization") authorization?: string,
   ) {
     return this.authService.verifyEmailCode(dto, authorization);
+  }
+
+  @Post("reauthenticate")
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  async reauthenticate(
+    @Body() dto: EmailCodeVerifyDto,
+    @Headers("authorization") authorization: string,
+  ) {
+    return this.authService.reauthenticateWithEmail(dto, authorization);
   }
 
   @Post("dev-login")
