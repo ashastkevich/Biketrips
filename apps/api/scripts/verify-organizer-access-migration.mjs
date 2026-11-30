@@ -35,15 +35,11 @@ function runMigration(command) {
 }
 
 async function revertThrough(migrationName) {
-  for (let attempts = 0; attempts < 30; attempts += 1) {
-    const executed = await rows("SELECT name FROM migrations ORDER BY timestamp DESC");
-    assert.ok(executed.length > 0, `Cannot revert through ${migrationName}: no migrations remain`);
-    const targetIndex = executed.findIndex((row) => row.name.startsWith(migrationName));
-    assert.notEqual(targetIndex, -1, `${migrationName} must still be applied`);
-    for (let index = 0; index <= targetIndex; index += 1) runMigration("migration:revert");
-    return;
-  }
-  throw new Error(`Too many migrations while reverting ${migrationName}`);
+  const executed = await rows("SELECT name FROM migrations ORDER BY timestamp DESC");
+  assert.ok(executed.length > 0, `Cannot revert through ${migrationName}: no migrations remain`);
+  const targetIndex = executed.findIndex((row) => row.name.startsWith(migrationName));
+  assert.notEqual(targetIndex, -1, `${migrationName} must still be applied`);
+  for (let index = 0; index <= targetIndex; index += 1) runMigration("migration:revert");
 }
 
 async function rows(sql, parameters = []) {
@@ -179,6 +175,69 @@ try {
   // Re-run owner backfill against rows inserted before the rollback checks.
   await revertThrough("BackfillOrganizerOwnerMemberships");
   runMigration("migration:run");
+
+  // The attribution backfill must be exercised on rows that exist BEFORE it runs.
+  // Inserting a trip after every migration would leave that migration untested here.
+  await revertThrough("BackfillOrganizerTripAttribution");
+  const backfillCityId = (await rows("SELECT id FROM cities ORDER BY slug LIMIT 1"))[0].id;
+  const channelUserId = await insertUser("Import channel placeholder");
+  const importedLeaderUserId = await insertUser("Imported leader");
+  const channelOrganizerId = (await rows(
+    `INSERT INTO organizers (user_id, kind, display_name, is_claimed)
+     VALUES ($1, 'channel', 'Import channel', false) RETURNING id`,
+    [channelUserId]
+  ))[0].id;
+  const importedPersonId = (await rows(
+    `INSERT INTO organizers (user_id, kind, display_name, is_claimed, telegram_username)
+     VALUES ($1, 'person', 'Imported leader', false, 'imported_leader') RETURNING id`,
+    [importedLeaderUserId]
+  ))[0].id;
+  const importSourceId = (await rows(
+    `INSERT INTO import_sources (handle, title, organizer_id, city_id)
+     VALUES ('verify-source', 'Verify source', $1, $2) RETURNING id`,
+    [channelOrganizerId, backfillCityId]
+  ))[0].id;
+  const importedTripId = (await rows(
+    `INSERT INTO trips (
+      organizer_id, imported_organizer_id, city_id, title, description, start_at,
+      start_location_name, public_slug, source, source_url
+    ) VALUES ($1, $2, $3, 'Imported ride', 'Test', now() + interval '1 day', 'Park', $4, 'telegram_import', $5)
+    RETURNING id`,
+    [channelOrganizerId, importedPersonId, backfillCityId, randomUUID(), `https://example.invalid/${randomUUID()}`]
+  ))[0].id;
+  await rows(
+    `INSERT INTO imported_posts (source_id, trip_id, message_id, url, posted_at, text, text_hash, status)
+     VALUES ($1, $2, 1, 'https://t.me/verify/1', now(), 'Post', $3, 'imported')`,
+    [importSourceId, importedTripId, randomUUID()]
+  );
+  runMigration("migration:run");
+
+  const switchedTrip = (await rows(
+    `SELECT organizer_id, imported_organizer_id, created_by_user_id, import_source_id,
+      management_mode, source_sync_mode
+     FROM trips WHERE id = $1`,
+    [importedTripId]
+  ))[0];
+  assert.deepEqual(switchedTrip, {
+    organizer_id: importedPersonId,
+    imported_organizer_id: importedPersonId,
+    created_by_user_id: null,
+    import_source_id: importSourceId,
+    management_mode: "platform",
+    source_sync_mode: "automatic",
+  }, "attribution backfill must switch a pre-existing imported trip");
+  assert.deepEqual(
+    await rows(
+      "SELECT person_organizer_id, can_manage, is_public FROM trip_leaders WHERE trip_id = $1",
+      [importedTripId]
+    ),
+    [{ person_organizer_id: importedPersonId, can_manage: false, is_public: true }],
+    "historical leader is public but gets no management rights"
+  );
+  assert.deepEqual(
+    await rows("SELECT attribution_status FROM imported_posts WHERE trip_id = $1", [importedTripId]),
+    [{ attribution_status: "resolved" }]
+  );
 
   const cityId = (await rows("SELECT id FROM cities ORDER BY slug LIMIT 1"))[0].id;
   const tripId = (

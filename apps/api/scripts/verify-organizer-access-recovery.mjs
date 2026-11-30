@@ -100,7 +100,16 @@ try {
     public_slug: publicSlug, title: "Recovery trip", display_name: "Recovery club", role: "owner",
   });
   console.log(JSON.stringify({
-    event: "organizer.access_recovery_verified", backupBytes, counts: sourceCounts, relatedRecordsVerified: true,
+    event: "organizer.access_recovery_verified",
+    backupBytes,
+    counts: sourceCounts,
+    // Report exactly what was compared, not a blanket "related records verified".
+    verifiedRelations: ["trip -> organizer", "organizer -> owner membership"],
+    verifiedCounts: ["organizers", "organizer_memberships", "trips"],
+    notCovered: [
+      "trip_participants", "waitlist_entries", "route_files", "trip_leaders",
+      "organizer_invitations", "imported_posts", "audit_events",
+    ],
   }));
 } finally {
   await sourceClient?.end();
