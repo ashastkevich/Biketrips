@@ -3,8 +3,25 @@ import jwt from "jsonwebtoken";
 import { cookies } from "next/headers";
 import { cache } from "react";
 import type {
+  AdminOrganizerClaimRequest,
+  ClaimStatus,
+  ClubAuditEvent,
+  ClubInvitationInput,
+  ClubInvitationPreview,
+  InvitationPreview,
+  ClubMember,
+  CreateClubInput,
+  CreateTripLeaderInput,
+  UpdateTripLeaderInput,
+  TripLeader,
+  TripLeaderInvitationPreview,
+  ImportedPostAttribution,
   ImportRunResult,
   ImportSourceSummary,
+  LeadingTrip,
+  OrganizerClaimRequest,
+  OrganizerClaimVerification,
+  OrganizerContext,
   AuthenticatedUser,
   City,
   CreateTripInput,
@@ -226,6 +243,22 @@ export async function updateTrip(tripId: string, input: UpdateTripInput): Promis
   return client.updateTrip(tripId, input);
 }
 
+export async function getTripLeaders(tripId: string): Promise<TripLeader[]> {
+  return (await createClient({ requireUserSession: true })).listTripLeaders(tripId, true);
+}
+
+export async function inviteTripLeader(tripId: string, input: CreateTripLeaderInput): Promise<TripLeaderInvitationPreview & { token: string }> {
+  return (await createClient({ requireUserSession: true })).inviteTripLeader(tripId, input);
+}
+
+export async function updateTripLeader(tripId: string, leaderId: string, input: UpdateTripLeaderInput): Promise<TripLeader> {
+  return (await createClient({ requireUserSession: true })).updateTripLeader(tripId, leaderId, input);
+}
+
+export async function revokeTripLeader(tripId: string, leaderId: string): Promise<TripLeader> {
+  return (await createClient({ requireUserSession: true })).revokeTripLeader(tripId, leaderId);
+}
+
 export async function updateTripWithRouteFile(
   tripId: string,
   input: UpdateTripInput,
@@ -268,6 +301,14 @@ export async function withdrawTripReview(tripId: string): Promise<TripDetail> {
   return client.withdrawTripReview(tripId);
 }
 
+export async function takeOverTrip(tripId: string): Promise<TripDetail> {
+  return (await createClient({ requireUserSession: true })).takeOverTrip(tripId);
+}
+
+export async function reviewTripSourceRevision(tripId: string, apply: boolean): Promise<void> {
+  await (await createClient({ requireUserSession: true })).reviewTripSourceRevision(tripId, apply);
+}
+
 export async function getTripsForModeration(): Promise<DataResult<TripDetail[]>> {
   try {
     const client = await createClient({ requireUserSession: true });
@@ -284,6 +325,14 @@ export async function getImportSources(): Promise<DataResult<ImportSourceSummary
   } catch (error) {
     return { data: [], source: "unavailable", error: getErrorMessage(error) };
   }
+}
+
+export async function getImportAttributions(sourceId: string): Promise<ImportedPostAttribution[]> {
+  return (await createClient({ requireUserSession: true })).listImportAttributions(sourceId);
+}
+
+export async function reviewImportedPostAttribution(id: string, organizerId: string | null): Promise<void> {
+  await (await createClient({ requireUserSession: true })).reviewImportedPostAttribution(id, organizerId);
 }
 
 export async function runImport(sourceId: string): Promise<ImportRunResult> {
@@ -341,6 +390,120 @@ export async function getMyOrganizerProfile(): Promise<OrganizerProfile | null> 
 export async function updateMyOrganizerBio(bio: string): Promise<OrganizerProfile> {
   const client = await createClient({ requireUserSession: true });
   return client.updateMyOrganizerProfile({ bio });
+}
+
+export async function getOrganizerContexts(): Promise<OrganizerContext[]> {
+  if (!(await getSessionAuthToken())) return [];
+  try {
+    return (await (await createClient({ requireUserSession: true })).listOrganizerContexts()).data;
+  } catch {
+    return [];
+  }
+}
+
+export async function createClub(input: CreateClubInput): Promise<OrganizerContext> {
+  return (await createClient({ requireUserSession: true })).createClub(input);
+}
+
+export async function getClub(id: string): Promise<DataResult<OrganizerContext | null>> {
+  const context = (await getOrganizerContexts()).find((item) => item.organizer.id === id && item.organizer.kind === "club");
+  return { data: context ?? null, source: context ? "api" : "not_found" };
+}
+
+export async function updateClub(id: string, input: Omit<Partial<CreateClubInput>, "cityId" | "contactUrl"> & {
+  cityId?: string | null;
+  contactUrl?: string | null;
+  avatarUrl?: string | null;
+}): Promise<OrganizerContext> {
+  return (await createClient({ requireUserSession: true })).updateClub(id, input);
+}
+
+export async function getClubTrips(id: string): Promise<TripSummary[]> {
+  return (await createClient({ requireUserSession: true })).listClubTrips(id);
+}
+
+export async function getClubMembers(id: string): Promise<ClubMember[]> {
+  return (await createClient({ requireUserSession: true })).listClubMembers(id);
+}
+
+export async function getClubAudit(id: string): Promise<ClubAuditEvent[]> {
+  return (await createClient({ requireUserSession: true })).listClubAudit(id);
+}
+
+export async function inviteClubMember(id: string, input: ClubInvitationInput): Promise<ClubInvitationPreview & { token: string }> {
+  return (await createClient({ requireUserSession: true })).createClubInvitation(id, input);
+}
+
+export async function revokeClubMember(id: string, membershipId: string, revokeFutureLeaderships: boolean): Promise<void> {
+  await (await createClient({ requireUserSession: true })).revokeClubMembership(id, membershipId, revokeFutureLeaderships);
+}
+
+export async function previewInvitation(token: string): Promise<InvitationPreview> {
+  return (await createClient()).previewInvitation(token) as Promise<InvitationPreview>;
+}
+
+export async function acceptInvitation(token: string): Promise<InvitationPreview> {
+  return (await createClient({ requireUserSession: true })).acceptInvitation(token) as Promise<InvitationPreview>;
+}
+
+export async function transferClubOwnership(id: string, input: {
+  telegramUsername: string;
+  previousOwnerRole?: "admin" | "trip_organizer";
+  reauthToken: string;
+}): Promise<ClubInvitationPreview & { token: string }> {
+  return (await createClient({ requireUserSession: true })).requestOwnershipTransfer(id, input);
+}
+
+export async function archiveClub(id: string, reauthToken: string): Promise<void> {
+  await (await createClient({ requireUserSession: true })).archiveClub(id, reauthToken);
+}
+
+export async function getLeadingTrips(): Promise<LeadingTrip[]> {
+  if (!(await getSessionAuthToken())) return [];
+  try {
+    return (await createClient({ requireUserSession: true })).listLeadingTrips();
+  } catch {
+    return [];
+  }
+}
+
+export async function getMyClaimRequests(): Promise<OrganizerClaimRequest[]> {
+  if (!(await getSessionAuthToken())) return [];
+  try {
+    return (await createClient({ requireUserSession: true })).listMyClaimRequests();
+  } catch {
+    return [];
+  }
+}
+
+export async function createClaimRequest(id: string, comment?: string): Promise<OrganizerClaimRequest> {
+  return (await createClient({ requireUserSession: true })).createClaimRequest(id, comment);
+}
+
+export async function verifyTelegramClaim(id: string, handle?: string): Promise<OrganizerClaimVerification> {
+  return (await createClient({ requireUserSession: true })).verifyTelegramClaim(id, handle);
+}
+
+export async function requestOrganizerAccess(id: string, comment?: string): Promise<OrganizerClaimRequest> {
+  return (await createClient({ requireUserSession: true })).requestOrganizerAccess(id, comment);
+}
+
+export async function cancelClaimRequest(id: string): Promise<void> {
+  await (await createClient({ requireUserSession: true })).cancelClaimRequest(id);
+}
+
+export async function getAdminClaimRequests(status: ClaimStatus = "pending"): Promise<AdminOrganizerClaimRequest[]> {
+  return (await createClient({ requireUserSession: true })).listClaimRequestsForAdmin(status);
+}
+
+export async function reviewClaimRequest(id: string, decision: "approve" | "reject", comment: string, reauthToken?: string): Promise<void> {
+  const client = await createClient({ requireUserSession: true });
+  if (decision === "approve") await client.approveClaimRequest(id, comment, reauthToken ?? "");
+  else await client.rejectClaimRequest(id, comment);
+}
+
+export async function reauthenticate(email: string, code: string): Promise<{ reauthToken: string; expiresIn: number }> {
+  return (await createClient({ requireUserSession: true })).reauthenticate({ email, code });
 }
 
 export async function getOrganizerAuthState(): Promise<"allowed" | "telegram-required" | "missing"> {

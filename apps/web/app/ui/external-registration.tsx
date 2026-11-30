@@ -6,7 +6,8 @@ import styles from "./trip-details.module.css";
 /** Imported trips take sign-ups in the organizer's Telegram, not on the site. */
 export function ExternalRegistration({ trip }: { trip: TripDetail }) {
   const registrationUrl = trip.externalRegistrationUrl ?? trip.sourceUrl;
-  const channelUrl = trip.organizer.kind === "channel" ? trip.organizer.contactUrl : null;
+  const channelUrl = trip.organizer?.kind === "channel" ? trip.organizer.contactUrl : null;
+  const channelName = trip.organizer?.displayName ?? "не указан";
 
   return (
     <>
@@ -19,10 +20,10 @@ export function ExternalRegistration({ trip }: { trip: TripDetail }) {
           Поездка опубликована в канале{" "}
           {channelUrl ? (
             <a href={channelUrl} target="_blank" rel="noopener noreferrer">
-              {trip.organizer.displayName}
+              {channelName}
             </a>
           ) : (
-            trip.organizer.displayName
+            channelName
           )}
           , а не создана на сайте. Запись, вопросы и изменения — у организатора в канале.
         </p>

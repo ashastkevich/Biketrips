@@ -19,6 +19,7 @@ import { getTripHref, getTripReference, normalizeTripReturnPath } from "../../..
 import { Alert, LinkButton } from "../../../ui/components";
 import { TripCreationWizard, type TripDraft } from "../../new/trip-creation-wizard";
 import { SavedTripConfirmation } from "./saved-trip-confirmation";
+import { TripLeadersPanel } from "./trip-leaders-panel";
 
 export const metadata: Metadata = {
   title: "Редактирование поездки",
@@ -136,7 +137,7 @@ export default async function EditTripPage({ params, searchParams }: EditTripPag
   if (!user) {
     redirect(`/auth/telegram?returnTo=${encodeURIComponent(`/trips/${tripReference}/edit`)}`);
   }
-  if (trip.organizer.userId !== user.id && user.role !== "admin") redirect("/profile");
+  if (!trip.viewerCapabilities.canEditTrip) redirect("/profile");
 
   // Admins fill in imported trips while they wait in the moderation queue.
   const isImported = trip.source !== "native";
@@ -152,6 +153,7 @@ export default async function EditTripPage({ params, searchParams }: EditTripPag
   const start = getLocalStartValues(trip.startDateTime, city?.timezone ?? DEFAULT_TRIP_TIME_ZONE);
   const error = Array.isArray(query.error) ? query.error[0] : query.error;
   const saved = Array.isArray(query.saved) ? query.saved[0] : query.saved;
+  const invitation = Array.isArray(query.invitation) ? query.invitation[0] : query.invitation;
   const savedTripSlug = Array.isArray(query.trip) ? query.trip[0] : query.trip;
   const requestedResult = Array.isArray(query.result) ? query.result[0] : query.result;
   const savedResult =
@@ -266,6 +268,8 @@ export default async function EditTripPage({ params, searchParams }: EditTripPag
             tripSlug={savedTripSlug}
           />
         ) : null}
+        {saved && !savedTripSlug ? <Alert title="Изменения сохранены" tone="success">{saved}</Alert> : null}
+        {error ? <Alert title="Действие не выполнено" tone="danger">{error}</Alert> : null}
         {!canEdit ? (
           <Alert title="Редактирование недоступно" tone="warning">
             {trip.moderationStatus === "pending_review"
@@ -292,11 +296,6 @@ export default async function EditTripPage({ params, searchParams }: EditTripPag
                 останется последняя одобренная версия поездки.
               </Alert>
             )}
-            {error ? (
-              <Alert title="Не удалось сохранить поездку" tone="danger">
-                {error}
-              </Alert>
-            ) : null}
             <TripCreationWizard
               action={updateTripAction}
               canPublish
@@ -311,6 +310,7 @@ export default async function EditTripPage({ params, searchParams }: EditTripPag
             />
           </>
         )}
+        {trip.viewerCapabilities.canManageLeaders ? <TripLeadersPanel tripId={trip.id} reference={tripReference} invitation={invitation} /> : null}
       </main>
     </>
   );

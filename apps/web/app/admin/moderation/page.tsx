@@ -70,15 +70,16 @@ function ImportedOrganizer({ trip }: { trip: TripDetail }) {
 
 /** The Telegram channel an imported trip came from and the post itself. */
 function ImportSource({ trip }: { trip: TripDetail }) {
-  const channelUrl = trip.organizer.kind === "channel" ? trip.organizer.contactUrl : null;
+  const channelUrl = trip.organizer?.kind === "channel" ? trip.organizer.contactUrl : null;
+  const channelName = trip.organizer?.displayName ?? "Канал не указан";
   return (
     <>
       {channelUrl ? (
         <a href={channelUrl} target="_blank" rel="noopener noreferrer">
-          {trip.organizer.displayName}
+          {channelName}
         </a>
       ) : (
-        trip.organizer.displayName
+        channelName
       )}
       {trip.sourceUrl ? (
         <>
@@ -119,6 +120,7 @@ export default async function ModerationPage({ searchParams }: ModerationPagePro
             <LinkButton href="/admin/imports" tone="secondary" size="small">
               Импорт из Telegram
             </LinkButton>
+            <LinkButton href="/admin/claims" tone="secondary" size="small">Заявки организаторов</LinkButton>
             <strong>{result.data.length} на проверке</strong>
           </div>
         </header>
@@ -164,10 +166,12 @@ export default async function ModerationPage({ searchParams }: ModerationPagePro
                         Организатор:{" "}
                         {isImported ? (
                           (trip.importedOrganizer?.displayName ?? "не указан")
-                        ) : (
+                        ) : trip.organizer ? (
                           <Link href={getOrganizerHref(trip.organizer.id)} target="_blank">
                             {trip.organizer.displayName}
                           </Link>
+                        ) : (
+                          "не указан"
                         )}
                       </span>
                     </div>

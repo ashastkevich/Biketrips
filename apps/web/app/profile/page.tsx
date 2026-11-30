@@ -10,6 +10,7 @@ import { organizerBioMaxLength } from "@biketrips/domain";
 import {
   getCities,
   getCurrentUser,
+  getMyClaimRequests,
   getMyOrganizerProfile,
   getMyTrips,
   submitTripForReview,
@@ -68,11 +69,12 @@ interface ProfilePageProps {
 
 export default async function ProfilePage({ searchParams }: ProfilePageProps) {
   const query = await searchParams;
-  const [user, tripsResult, citiesResult, organizerProfile] = await Promise.all([
+  const [user, tripsResult, citiesResult, organizerProfile, claimRequests] = await Promise.all([
     getCurrentUser(),
     getMyTrips(),
     getCities(),
     getMyOrganizerProfile(),
+    getMyClaimRequests(),
   ]);
   const cities = citiesResult.data.length > 0 ? citiesResult.data : fallbackCities;
   const isAuthenticated = user !== null;
@@ -81,7 +83,7 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
     ? tripsResult.data.filter(
         (trip) =>
           trip.status === "published" &&
-          trip.organizer.userId !== user.id &&
+          !trip.viewerCapabilities.canManageParticipants &&
           new Date(trip.startDateTime).getTime() > now &&
           trip.participants.some(
             (participant) => participant.userId === user.id && participant.status !== "cancelled"
@@ -89,7 +91,7 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
       )
     : [];
   const createdTrips = user
-    ? tripsResult.data.filter((trip) => trip.organizer.userId === user.id)
+    ? tripsResult.data.filter((trip) => trip.viewerCapabilities.canEditTrip)
     : [];
   const upcomingCreatedTrips = createdTrips
     .filter(
@@ -193,6 +195,12 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
                 action={updateOrganizerBioAction}
               />
             ) : null}
+
+            {user ? <section className={styles.card} aria-labelledby="organizer-access-title">
+              <div className={styles.cardHeading}><div><p className={styles.sectionLabel}>Организаторская работа</p><h2 id="organizer-access-title">Клубы, ведущие поездки и заявки</h2></div></div>
+              <p><Link className={styles.adminLink} href="/clubs">Мои клубы</Link> · <Link className={styles.adminLink} href="/leading">Где я ведущий</Link></p>
+              {claimRequests.length ? <ul>{claimRequests.map((request) => <li key={request.id}><Link href={`/organizers/${request.organizer.id}/claim`}>{request.organizer.displayName}</Link> — {request.status === "pending" ? "на проверке" : request.status === "approved" ? "подтверждена" : request.status === "rejected" ? "отклонена" : "отменена"}{request.decisionComment ? `: ${request.decisionComment}` : ""}</li>)}</ul> : <p>Заявок на подтверждение профиля или доступ к клубу пока нет.</p>}
+            </section> : null}
 
             <section className={styles.card} aria-labelledby="created-trips-title">
               <div className={styles.cardHeading}>

@@ -45,7 +45,7 @@ export const Imported: Story = {
       externalRegistrationUrl: "https://t.me/example_organizer",
       capacity: null,
       organizer: {
-        ...storyTrips[0]!.organizer,
+        ...storyTrips[0]!.organizer!,
         displayName: "Велопокатушки Москва",
         isVerified: false,
         kind: "channel",
@@ -53,7 +53,6 @@ export const Imported: Story = {
       },
       importedOrganizer: {
         id: "demo-leader-1",
-        userId: "demo-leader-user-1",
         displayName: "Андрей",
         isVerified: false,
         kind: "person",

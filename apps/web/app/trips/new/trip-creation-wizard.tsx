@@ -1,11 +1,12 @@
 "use client";
 
-import type { City, DifficultyLevel, UnpavedSurfaceDetail } from "@biketrips/domain";
+import type { City, DifficultyLevel, OrganizerContext, UnpavedSurfaceDetail } from "@biketrips/domain";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { savePostAuthReturnTo } from "../../auth/post-auth-return";
 import { unpavedSurfaceDetailLabels } from "../../lib/labels";
+import { isAvailableOrganizerContext } from "../../lib/organizer-contexts";
 import { Button, Card, LinkButton, TripCard } from "../../ui/components";
 import {
   Chip,
@@ -45,6 +46,7 @@ const defaultCoverImage = coverTemplates[1]!.src;
 const maxRouteGpxBytes = 1_000_000;
 
 export interface TripDraft {
+  organizerId: string;
   cityId: string;
   title: string;
   date: string;
@@ -73,6 +75,7 @@ export interface TripDraft {
 }
 
 const initialDraft: TripDraft = {
+  organizerId: "",
   cityId: "",
   title: "",
   date: "",
@@ -131,6 +134,7 @@ interface TripCreationWizardProps {
   initialValues?: Partial<TripDraft>;
   persistDraft?: boolean;
   cities: City[];
+  organizerContexts?: OrganizerContext[];
   /**
    * Imported trips: distance, difficulty, surface and coordinates may stay "Не указано",
    * and sign-up happens outside the site, so there is no participant limit.
@@ -149,6 +153,7 @@ export function TripCreationWizard({
   initialValues,
   persistDraft = true,
   cities,
+  organizerContexts = [],
   allowUnknownConditions = false,
 }: TripCreationWizardProps) {
   const defaultDraft = useMemo(() => ({ ...initialDraft, ...initialValues }), [initialValues]);
@@ -213,6 +218,13 @@ export function TripCreationWizard({
       }
     }
   }, [defaultDraft, persistDraft]);
+
+  useEffect(() => {
+    if (mode !== "create") return;
+    setDraft((current) => isAvailableOrganizerContext(organizerContexts, current.organizerId)
+      ? current
+      : { ...current, organizerId: organizerContexts[0]?.organizer.id ?? "" });
+  }, [mode, organizerContexts]);
 
   useEffect(() => {
     if (!persistDraft) return;
@@ -459,10 +471,10 @@ export function TripCreationWizard({
         }
       }}
     >
-      <input name="organizerId" type="hidden" value="30000000-0000-4000-8000-000000000001" />
       {allowUnknownConditions ? (
         <input name="allowUnknownConditions" type="hidden" value="true" />
       ) : null}
+      {mode === "create" ? <input name="organizerId" type="hidden" value={draft.organizerId} /> : null}
       <input name="cityId" type="hidden" value={draft.cityId} />
       <input name="title" type="hidden" value={title} />
       <input name="startAt" type="hidden" value={startAt} />
@@ -510,6 +522,11 @@ export function TripCreationWizard({
                 <p>Начните с главного — участники сразу поймут, подходит ли им поездка.</p>
               </div>
               <div className={styles.formGrid}>
+                {mode === "create" && organizerContexts.length > 1 ? <FormField className={styles.span2} label="Кто организует поездку" hint="Клубная поездка сохранит доступ всей команды клуба согласно её ролям." required>
+                  <select className={componentStyles.input} required value={draft.organizerId} onChange={(event) => update("organizerId", event.target.value)}>
+                    {organizerContexts.map((context) => <option value={context.organizer.id} key={context.organizer.id}>{context.organizer.kind === "club" ? `Клуб · ${context.organizer.displayName}` : `Лично · ${context.organizer.displayName}`}</option>)}
+                  </select>
+                </FormField> : null}
                 <FormField className={styles.span2} label="Город" required>
                   <select
                     className={componentStyles.input}

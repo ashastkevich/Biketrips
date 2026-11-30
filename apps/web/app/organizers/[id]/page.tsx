@@ -3,7 +3,7 @@ import type { TripSummary } from "@biketrips/domain";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { getCurrentUser, getOrganizerProfile } from "../../lib/api";
+import { getMyOrganizerProfile, getOrganizerProfile } from "../../lib/api";
 import { AppTopbar } from "../../lib/app-topbar";
 import { getTripCardProps } from "../../lib/components";
 import {
@@ -50,7 +50,7 @@ export async function generateMetadata({ params }: OrganizerPageProps): Promise<
 
 export default async function OrganizerPage({ params }: OrganizerPageProps) {
   const { id } = await params;
-  const [result, currentUser] = await Promise.all([getOrganizerProfile(id), getCurrentUser()]);
+  const [result, myProfile] = await Promise.all([getOrganizerProfile(id), getMyOrganizerProfile()]);
 
   if (result.source === "not_found") notFound();
   if (result.source === "unavailable") {
@@ -60,7 +60,7 @@ export default async function OrganizerPage({ params }: OrganizerPageProps) {
   const profile = result.data;
   if (!profile) notFound();
 
-  const isOwner = currentUser?.id === profile.userId;
+  const isOwner = myProfile?.id === profile.id;
   const meta = [profile.city, `Организует поездки с ${formatOrganizingSince(profile.organizingSince)}`]
     .filter(Boolean)
     .join(" · ");
@@ -98,13 +98,13 @@ export default async function OrganizerPage({ params }: OrganizerPageProps) {
 
         {profile.isClaimable ? (
           <section className={styles.claim}>
-            <p>
-              Профиль создан автоматически по анонсам поездок в Telegram. Если это вы, войдите
-              через Telegram — профиль и поездки перейдут в ваш аккаунт.
-            </p>
-            <Link className={styles.claimLink} href="/auth/telegram?returnTo=/profile">
-              Войти через Telegram
-            </Link>
+            <p>Профиль создан по анонсам поездок. Подтвердите связь с ним через Telegram или отправьте заявку на ручную проверку — доступ не выдаётся автоматически при входе.</p>
+            <Link className={styles.claimLink} href={`/organizers/${id}/claim`}>Это мой профиль</Link>
+          </section>
+        ) : profile.kind === "club" && !isOwner ? (
+          <section className={styles.claim}>
+            <p>Вы работаете с этим клубом? Владелец может пригласить вас в команду; также можно отправить запрос на доступ.</p>
+            <Link className={styles.claimLink} href={`/organizers/${id}/claim`}>Запросить доступ к клубу</Link>
           </section>
         ) : null}
 

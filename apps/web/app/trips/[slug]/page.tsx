@@ -10,8 +10,11 @@ import {
   cancelParticipation,
   getCities,
   getCurrentUser,
+  getOrganizerContexts,
   getTrip,
   joinTrip,
+  reviewTripSourceRevision,
+  takeOverTrip,
   updateParticipantStatus,
   updateTripStatus,
 } from "../../lib/api";
@@ -153,10 +156,11 @@ export async function generateMetadata({ params }: TripPageProps): Promise<Metad
 export default async function TripPage({ params, searchParams }: TripPageProps) {
   const { slug } = await params;
   const query = await searchParams;
-  const [result, currentUser, citiesResult] = await Promise.all([
+  const [result, currentUser, citiesResult, organizerContexts] = await Promise.all([
     getTrip(slug),
     getCurrentUser(),
     getCities(),
+    getOrganizerContexts(),
   ]);
 
   if (result.source === "not_found") notFound();
@@ -170,7 +174,12 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
   const city = cities.find((item) => item.id === trip.cityId);
   const tripId = trip.id;
   const coverImage = getTripCardProps(trip).coverImage;
-  const isOrganizer = trip.organizer.userId === currentUser?.id;
+  const isOrganizer = trip.viewerCapabilities.canManageParticipants;
+  const membership = organizerContexts.find((context) => context.organizer.id === trip.organizerId);
+  const canTakeOver = trip.source === "telegram_import" && trip.managementMode === "platform" &&
+    (currentUser?.role === "admin" || membership?.membershipRole === "owner" || membership?.membershipRole === "admin");
+  const canReviewSource = isOrganizer && trip.managementMode === "organizer" &&
+    trip.sourceSyncMode === "compare" && trip.hasSourceRevision;
   const hasParticipantLimit = trip.capacity !== null;
   const placesLeft = Math.max((trip.capacity ?? 0) - trip.confirmedParticipants, 0);
   const waitlist = hasParticipantLimit && placesLeft === 0;
@@ -264,6 +273,31 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
     redirect(destination);
   }
 
+  async function takeOverAction() {
+    "use server";
+    let destination = `/trips/${tripId}?takenOver=1`;
+    try {
+      await takeOverTrip(tripId);
+      revalidatePath("/", "layout");
+    } catch (error) {
+      destination = `/trips/${tripId}?takeoverError=${encodeURIComponent(error instanceof Error ? error.message : "Не удалось взять управление")}`;
+    }
+    redirect(destination);
+  }
+
+  async function reviewSourceAction(formData: FormData) {
+    "use server";
+    const apply = formData.get("apply") === "true";
+    let destination = `/trips/${tripId}?sourceReviewed=${apply ? "applied" : "dismissed"}`;
+    try {
+      await reviewTripSourceRevision(tripId, apply);
+      revalidatePath("/", "layout");
+    } catch (error) {
+      destination = `/trips/${tripId}?sourceError=${encodeURIComponent(error instanceof Error ? error.message : "Не удалось обработать версию источника")}`;
+    }
+    redirect(destination);
+  }
+
   return (
     <>
       <AppTopbar />
@@ -290,6 +324,25 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
           <span aria-current="page">{trip.title}</span>
         </nav>
         <DataNotice source={result.source} error={result.error} />
+        {canTakeOver ? (
+          <Alert title="Поездка управляется платформой" tone="warning">
+            <p>Вы представляете указанного организатора. После передачи команда сможет редактировать поездку, а изменения из источника будут требовать проверки.</p>
+            <form action={takeOverAction}><Button type="submit">Взять управление поездкой</Button></form>
+          </Alert>
+        ) : null}
+        {hasFlag(query.takenOver) ? <Alert title="Управление передано клубу" tone="success">Теперь доступна проверка новых версий из источника.</Alert> : null}
+        {query.takeoverError ? <Alert title="Не удалось взять управление" tone="danger">{readQueryValue(query.takeoverError)}</Alert> : null}
+        {canReviewSource ? (
+          <Alert title="Есть новая версия из источника" tone="warning">
+            <p>Сравните её с исходным постом. Применение обновит карточку поездки; отклонение сохранит текущую версию.</p>
+            <form action={reviewSourceAction}>
+              <Button name="apply" value="true" type="submit">Применить версию источника</Button>{" "}
+              <Button name="apply" value="false" type="submit" tone="secondary">Отклонить версию</Button>
+            </form>
+          </Alert>
+        ) : null}
+        {query.sourceReviewed ? <Alert title="Версия источника обработана" tone="success">Решение сохранено.</Alert> : null}
+        {query.sourceError ? <Alert title="Не удалось обработать версию" tone="danger">{readQueryValue(query.sourceError)}</Alert> : null}
         {hasFlag(query.joined) && myParticipation ? (
           <Alert title={joinedTitles[myParticipation.status]} tone="success">
             {participationDescriptions[myParticipation.status]}

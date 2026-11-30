@@ -92,7 +92,7 @@ export function getTripJsonLd(
         ? { geo: { "@type": "GeoCoordinates", latitude: trip.startLat, longitude: trip.startLng } }
         : {}),
     },
-    organizer: describeOrganizer(organizer),
+    ...(organizer ? { organizer: describeOrganizer(organizer) } : {}),
     ...(trip.capacity !== null
       ? {
           maximumAttendeeCapacity: trip.capacity,

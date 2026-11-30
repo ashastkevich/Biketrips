@@ -75,26 +75,16 @@ function UnknownOrganizer() {
   );
 }
 
-/** The Telegram channel an imported trip came from, next to whoever its post names as organizer. */
+/** The original Telegram post stays separate from the club or person named as organizer. */
 function TripSource({ trip }: { trip: TripDetail }) {
-  const channelUrl = trip.organizer.kind === "channel" ? trip.organizer.contactUrl : null;
-
   return (
     <div className={styles.source}>
       <span className={styles.sourceIcon}>
         <TelegramIcon />
       </span>
       <span>
-        <small>Источник · Telegram-канал</small>
-        <strong>
-          {channelUrl ? (
-            <a href={channelUrl} target="_blank" rel="noopener noreferrer">
-              {trip.organizer.displayName}
-            </a>
-          ) : (
-            trip.organizer.displayName
-          )}
-        </strong>
+        <small>Источник</small>
+        <strong>Импорт из Telegram</strong>
       </span>
       {trip.sourceUrl ? (
         <a
@@ -257,17 +247,16 @@ export const TripDetailsCard = forwardRef<HTMLElement, TripDetailsCardProps>(
             ) : null}
 
             {trip.source === "native" ? (
-              <OrganizerLink organizer={trip.organizer} />
+              trip.organizer ? <OrganizerLink organizer={trip.organizer} /> : <UnknownOrganizer />
             ) : (
               <div className={styles.importedPeople}>
-                {trip.importedOrganizer ? (
-                  <OrganizerLink organizer={trip.importedOrganizer} />
-                ) : (
-                  <UnknownOrganizer />
-                )}
+                {trip.organizer ? <OrganizerLink organizer={trip.organizer} /> : <UnknownOrganizer />}
                 <TripSource trip={trip} />
               </div>
             )}
+            {trip.leaders.some((leader) => leader.status === "active" && leader.isPublic) ? <div className={styles.source}>
+              <span>Ведущие: {trip.leaders.filter((leader) => leader.status === "active" && leader.isPublic).map((leader, index, visible) => <span key={leader.id}><Link href={getOrganizerHref(leader.personOrganizerId)}>{leader.displayName}</Link>{index < visible.length - 1 ? ", " : ""}</span>)}</span>
+            </div> : null}
           </div>
 
           {aside}

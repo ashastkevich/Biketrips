@@ -25,6 +25,15 @@ export const storyTrips: TripDetail[] = [
     source: "native",
     sourceUrl: null,
     externalRegistrationUrl: null,
+    viewerCapabilities: {
+      canEditTrip: false,
+      canManageParticipants: false,
+      canManageLeaders: false,
+      canExportParticipants: false,
+    },
+    managementMode: "organizer",
+    sourceSyncMode: "automatic",
+    hasSourceRevision: false,
     description:
       "Ровный вечерний маршрут через парки и спокойные набережные. Подойдет тем, кто уверенно держит 22-24 км/ч и хочет прокатиться без гонки.",
     startLocationName: "Парк Победы, главный вход",
@@ -41,12 +50,12 @@ export const storyTrips: TripDetail[] = [
     importedOrganizer: null,
     organizer: {
       id: "demo-organizer-1",
-      userId: "demo-user-1",
       displayName: "RideMate Moscow",
       isVerified: true,
       kind: "person",
       contactUrl: null,
     },
+    leaders: [],
     participants: [
       {
         id: "participant-1",
@@ -99,6 +108,15 @@ export const storyTrips: TripDetail[] = [
     source: "native",
     sourceUrl: null,
     externalRegistrationUrl: null,
+    viewerCapabilities: {
+      canEditTrip: false,
+      canManageParticipants: false,
+      canManageLeaders: false,
+      canExportParticipants: false,
+    },
+    managementMode: "organizer",
+    sourceSyncMode: "automatic",
+    hasSourceRevision: false,
     description:
       "Дневная поездка в разговорном темпе с остановкой на кофе. Хороший вариант для первой длинной групповой покатушки.",
     startLocationName: "Финляндский вокзал",
@@ -115,12 +133,12 @@ export const storyTrips: TripDetail[] = [
     importedOrganizer: null,
     organizer: {
       id: "demo-organizer-2",
-      userId: "demo-user-2",
       displayName: "Северный велоклуб",
       isVerified: false,
       kind: "person",
       contactUrl: null,
     },
+    leaders: [],
     participants: [],
     waitlist: [
       {
@@ -157,6 +175,15 @@ export const storyTrips: TripDetail[] = [
     source: "native",
     sourceUrl: null,
     externalRegistrationUrl: null,
+    viewerCapabilities: {
+      canEditTrip: false,
+      canManageParticipants: false,
+      canManageLeaders: false,
+      canExportParticipants: false,
+    },
+    managementMode: "organizer",
+    sourceSyncMode: "automatic",
+    hasSourceRevision: false,
     description: "Утренняя тренировка с ровными сменами и коротким разбором после финиша.",
     startLocationName: "Компрессорный, парковка",
     startLat: null,
@@ -172,12 +199,12 @@ export const storyTrips: TripDetail[] = [
     importedOrganizer: null,
     organizer: {
       id: "demo-organizer-1",
-      userId: "demo-user-1",
       displayName: "RideMate Moscow",
       isVerified: true,
       kind: "person",
       contactUrl: null,
     },
+    leaders: [],
     participants: [],
     waitlist: [],
     updates: [],
@@ -186,6 +213,7 @@ export const storyTrips: TripDetail[] = [
 
 export function toTripSummary(trip: TripDetail): TripSummary {
   const {
+    viewerCapabilities: _viewerCapabilities,
     description: _description,
     startLat: _startLat,
     startLng: _startLng,
@@ -199,6 +227,7 @@ export function toTripSummary(trip: TripDetail): TripSummary {
     registrationMode: _registrationMode,
     organizer: _organizer,
     importedOrganizer: _importedOrganizer,
+    leaders: _leaders,
     participants: _participants,
     waitlist: _waitlist,
     updates: _updates,

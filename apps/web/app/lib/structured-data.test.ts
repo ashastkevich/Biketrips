@@ -88,8 +88,8 @@ describe("getTripJsonLd", () => {
       {
         ...trip,
         source: "telegram_import",
-        organizer: { ...trip.organizer, id: "channel-1", displayName: "Канал", kind: "channel" },
-        importedOrganizer: { ...trip.organizer, id: "club-1", displayName: "Велоклуб", kind: "club" },
+        organizer: { ...trip.organizer!, id: "channel-1", displayName: "Канал", kind: "channel" },
+        importedOrganizer: { ...trip.organizer!, id: "club-1", displayName: "Велоклуб", kind: "club" },
       },
       { description: "", image },
     );
@@ -99,6 +99,15 @@ describe("getTripJsonLd", () => {
       name: "Велоклуб",
       url: "https://biketrips.ru/organizers/club-1",
     });
+  });
+
+  it("omits organizer markup when attribution is unknown", () => {
+    const [event] = getTripJsonLd(
+      { ...trip, organizer: null, importedOrganizer: null },
+      { description: "", image },
+    );
+
+    expect(event).not.toHaveProperty("organizer");
   });
 });
 

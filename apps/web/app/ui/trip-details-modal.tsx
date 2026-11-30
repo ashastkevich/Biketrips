@@ -50,7 +50,7 @@ export function TripDetailsModal({
   const router = useRouter();
   const dialogRef = useRef<HTMLElement>(null);
   const [joined, setJoined] = useState(false);
-  const isOrganizer = trip.organizer.userId === currentUserId;
+  const isOrganizer = trip.viewerCapabilities.canManageParticipants;
   // The trip payload already lists participants, so the panel can render the right state
   // immediately; the request below only re-checks it in the background.
   const participationKey = `${currentUserId}:${trip.id}`;

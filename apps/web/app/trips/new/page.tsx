@@ -8,10 +8,12 @@ import {
   createTripWithRouteFile,
   getCities,
   getOrganizerAuthState,
+  getOrganizerContexts,
   submitTripForReview,
 } from "../../lib/api";
 import { CITY_COOKIE_NAME, fallbackCities, selectCity } from "../../lib/cities";
 import { AppTopbar } from "../../lib/app-topbar";
+import { getCreatableOrganizerContexts, selectOrganizerContext } from "../../lib/organizer-contexts";
 import { readOptionalFile, readTripInput } from "../../lib/form-data";
 import { Alert } from "../../ui/components";
 import { TripCreationWizard } from "./trip-creation-wizard";
@@ -51,15 +53,17 @@ interface NewTripPageProps {
 }
 
 export default async function NewTripPage({ searchParams }: NewTripPageProps) {
-  const [query, cookieStore, citiesResult, authState] = await Promise.all([
+  const [query, cookieStore, citiesResult, authState, contexts] = await Promise.all([
     searchParams,
     cookies(),
     getCities(),
     getOrganizerAuthState(),
+    getOrganizerContexts(),
   ]);
   const error = Array.isArray(query.error) ? query.error[0] : query.error;
   const requestedCity = Array.isArray(query.city) ? query.city[0] : query.city;
   const requestedStep = Array.isArray(query.step) ? query.step[0] : query.step;
+  const requestedOrganizer = Array.isArray(query.organizer) ? query.organizer[0] : query.organizer;
   const initialStep = requestedStep === "2" ? 2 : requestedStep === "3" ? 3 : 1;
   const cities = citiesResult.data.length > 0 ? citiesResult.data : fallbackCities;
   const selectedCity = selectCity(
@@ -67,6 +71,8 @@ export default async function NewTripPage({ searchParams }: NewTripPageProps) {
     requestedCity ?? cookieStore.get(CITY_COOKIE_NAME)?.value
   );
   const canPublish = authState === "allowed";
+  const organizerContexts = getCreatableOrganizerContexts(contexts);
+  const selectedOrganizer = selectOrganizerContext(organizerContexts, requestedOrganizer);
 
   return (
     <>
@@ -96,8 +102,9 @@ export default async function NewTripPage({ searchParams }: NewTripPageProps) {
           canPublish={canPublish}
           cities={cities}
           initialStep={initialStep}
-          initialValues={{ cityId: selectedCity.id }}
+          initialValues={{ cityId: selectedCity.id, organizerId: selectedOrganizer?.organizer.id ?? "" }}
           isRegistered={authState !== "missing"}
+          organizerContexts={organizerContexts}
         />
       </main>
     </>

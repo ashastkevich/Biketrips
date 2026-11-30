@@ -62,7 +62,7 @@ export function readTripInput(formData: FormData): CreateTripInput {
     maxParticipants: readOptionalNumber(formData, "maxParticipants"),
     registrationMode: readString(formData, "registrationMode") as RegistrationMode,
     coverImage: readOptionalString(formData, "coverImage"),
-    organizerId: readString(formData, "organizerId"),
+    organizerId: readOptionalString(formData, "organizerId"),
     cityId: readString(formData, "cityId"),
   };
 }

@@ -1,0 +1,40 @@
+.page { display: grid; gap: 24px; padding: 32px 0 80px; }
+.header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+.header h1 { margin: 4px 0 8px; font-size: clamp(30px, 5vw, 46px); }
+.header p { margin: 0; color: var(--muted); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px; }
+.card { min-width: 0; padding: 24px; background: var(--surface); border: 1px solid var(--dark-line); border-radius: 20px; }
+.card h2 { margin: 0 0 8px; font-size: 21px; }
+.card h3 { margin: 20px 0 8px; }
+.muted { color: var(--muted); line-height: 1.55; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.item { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--dark-line); }
+.item:last-child { border-bottom: 0; }
+.item p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+.form { display: grid; gap: 14px; margin-top: 18px; }
+.form label { display: grid; gap: 6px; font-weight: 700; }
+.form input, .form textarea, .form select { width: 100%; min-height: 44px; padding: 10px 12px; color: var(--text); background: var(--surface); border: 1px solid var(--dark-line); border-radius: 10px; font: inherit; }
+.form textarea { min-height: 100px; resize: vertical; }
+.form label:has(input[type="checkbox"]) { display: flex; align-items: center; font-weight: 500; }
+.form input[type="checkbox"] { width: 20px; min-height: 20px; margin: 0; flex: 0 0 auto; }
+.leaderPanel { margin-top: 24px; }
+.form input:focus, .form textarea:focus, .form select:focus { outline: 3px solid rgba(111, 133, 53, .25); border-color: var(--green); }
+.formRow { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
+.revokeForm { display: grid; justify-items: end; gap: 10px; }
+.revokeForm label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+.revokeForm input[type="checkbox"] { width: 20px; height: 20px; min-height: 20px; margin: 0; flex: 0 0 auto; }
+.danger { padding-top: 8px; border-top: 1px solid #e5c9c5; }
+.notice { padding: 14px 16px; border-radius: 12px; background: var(--soft); border: 1px solid var(--dark-line); }
+.error { color: #8d2828; background: #fff2f0; border-color: #e5c9c5; }
+.badge { display: inline-flex; padding: 4px 9px; border-radius: 999px; color: var(--green-dark); background: var(--soft); font-size: 12px; font-weight: 800; }
+.link { color: var(--green-dark); font-weight: 800; }
+.audit { overflow-wrap: anywhere; font-family: monospace; font-size: 13px; }
+@media (max-width: 620px) {
+  .page { padding-top: 20px; }
+  .card { padding: 18px; }
+  .item { display: grid; }
+  .revokeForm { justify-items: start; }
+  .actions { display: grid; }
+  .actions > * { width: 100%; text-align: center; }
+}
