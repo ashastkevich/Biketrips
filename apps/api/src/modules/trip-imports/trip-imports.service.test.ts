@@ -6,7 +6,7 @@ import type { DataSource, Repository } from "typeorm";
 import type { ImportSourceEntity } from "../../infrastructure/database/entities/import-source.entity.js";
 import type { ImportedPostEntity } from "../../infrastructure/database/entities/imported-post.entity.js";
 import type { NotificationsService } from "../notifications/notifications.service.js";
-import type { ImportedOrganizersService } from "../organizers/imported-organizers.service.js";
+import type { ImportedOrganizerResolverService } from "../organizers/imported-organizer-resolver.service.js";
 import type { TripsService } from "../trips/trips.service.js";
 import type { TelegramChannelPost } from "./telegram-channel-preview.js";
 import type { TripImportGateway } from "./trip-import.gateway.js";
@@ -59,9 +59,12 @@ const trip: ExtractedTrip = {
   isPaid: false,
   priceText: null,
   minAge: 18,
-  clubName: "Vel Chill",
-  leaderUsernames: ["AndreyEP"],
-  leaderName: null,
+  attribution: {
+    organizations: [{ name: "Vel Chill", role: "organizer", telegram: null, url: null, evidence: "организует Vel Chill", confidence: "high" }],
+    people: [{ name: null, telegram: "AndreyEP", role: "leader", evidence: "ведёт @AndreyEP", confidence: "high" }],
+    contacts: [],
+    sourceUsage: "third_party_announcement",
+  },
   registrationUrl: "https://t.me/AndreyEP",
   routeUrl: null,
   routeDescription: null,
@@ -71,6 +74,7 @@ const trip: ExtractedTrip = {
 
 function extraction(input: Partial<PostExtraction> = {}): PostExtraction {
   return {
+    schemaVersion: 2,
     kind: "single_trip",
     kindReason: "Анонс одной поездки",
     trip,
@@ -113,7 +117,15 @@ function setup(options: { existing?: Partial<ImportedPostEntity>; result?: PostE
     downloadImage: vi.fn().mockResolvedValue({ contentType: "image/jpeg", buffer: Buffer.from("jpg") }),
   };
   const notificationsService = { enqueueImportSummary: vi.fn().mockResolvedValue(undefined) };
-  const importedOrganizers = { resolve: vi.fn().mockResolvedValue("leader-organizer") };
+  const importedOrganizers = { resolve: vi.fn().mockResolvedValue({
+    status: "resolved",
+    organizerId: "leader-organizer",
+    leaderPersonOrganizerIds: ["leader-organizer"],
+    leaders: [{ personOrganizerId: "leader-organizer", isPrimary: false }],
+    candidates: [],
+    reasons: ["test"],
+    algorithmVersion: "test-v1",
+  }) };
   const lockRunner = {
     connect: vi.fn().mockResolvedValue(undefined),
     query: vi.fn().mockResolvedValue([{ locked: options.lockHeld ?? true }]),
@@ -126,7 +138,7 @@ function setup(options: { existing?: Partial<ImportedPostEntity>; result?: PostE
     tripsService as unknown as TripsService,
     gateway as unknown as TripImportGateway,
     notificationsService as unknown as NotificationsService,
-    importedOrganizers as unknown as ImportedOrganizersService,
+    importedOrganizers as unknown as ImportedOrganizerResolverService,
     dataSource as unknown as DataSource,
   );
   return { service, saved, tripsService, gateway, sourcesRepository, notificationsService, importedOrganizers, lockRunner };
@@ -149,8 +161,10 @@ describe("TripImportsService", () => {
       sourceUrl: "https://t.me/MskVelo/19663",
     });
     expect(target).toMatchObject({
-      organizerId: "organizer-1",
+      importSourceId: "source-1",
+      organizerId: "leader-organizer",
       importedOrganizerId: "leader-organizer",
+      leaders: [{ personOrganizerId: "leader-organizer", isPrimary: false }],
       cityId: "city-1",
     });
     expect(target.moderationComment).toContain("Не указано: дистанция, сложность, покрытие.");
@@ -265,5 +279,50 @@ describe("TripImportsService", () => {
 
     await expect(service.runSource(source)).resolves.toMatchObject({ created: 0, unchanged: 1 });
     expect(saved.at(-1)).toMatchObject({ status: "imported", tripId: "trip-1" });
+  });
+});
+
+
+describe("TripImportsService attribution edge cases", () => {
+  it("IMP-020 stores a source revision instead of overwriting after takeover", async () => {
+    const { service, saved, tripsService } = setup({
+      existing: { id: "post-1", status: "imported", textHash: "old", tripId: "trip-1" },
+      result: extraction({ trip: { ...trip, startTime: "20:00" } }),
+    });
+    tripsService.updateImported.mockResolvedValueOnce("locked");
+    await expect(service.runSource(source)).resolves.toMatchObject({ unchanged: 1 });
+    expect(saved.at(-1)?.sourceRevision).toMatchObject({
+      kind: "trip", title: "Докатиста", startAt: "2099-10-21T17:00:00.000Z",
+    });
+  });
+
+  it("IMP-021 stores a cancellation for review after takeover", async () => {
+    const { service, saved, tripsService } = setup({
+      existing: { id: "post-1", status: "imported", textHash: "old", tripId: "trip-1" },
+      result: extraction({ kind: "cancellation" }),
+    });
+    tripsService.cancelImported.mockResolvedValueOnce(false);
+    await expect(service.runSource(source)).resolves.toMatchObject({ unchanged: 1 });
+    expect(saved.at(-1)?.sourceRevision).toMatchObject({ kind: "cancellation" });
+  });
+
+  it("IMP-022 creates a trip with unknown organizer and preserves source linkage", async () => {
+    const { service, tripsService, importedOrganizers } = setup();
+    importedOrganizers.resolve.mockResolvedValueOnce({
+      status: "unknown", organizerId: null, leaderPersonOrganizerIds: [], leaders: [],
+      candidates: [], reasons: ["no_explicit_organizer"], algorithmVersion: "test-v1",
+    });
+    await service.runSource(source);
+    expect(tripsService.createImported.mock.calls[0]?.[1]).toMatchObject({
+      importSourceId: "source-1", organizerId: null, importedOrganizerId: null,
+    });
+  });
+
+  it("IMP-024 records a retryable resolver error without creating a trip", async () => {
+    const { service, saved, tripsService, importedOrganizers } = setup();
+    importedOrganizers.resolve.mockRejectedValueOnce(new Error("resolver unavailable"));
+    await expect(service.runSource(source)).resolves.toMatchObject({ errors: 1 });
+    expect(saved.at(-1)).toMatchObject({ status: "error", skipReason: expect.stringContaining("resolver unavailable") });
+    expect(tripsService.createImported).not.toHaveBeenCalled();
   });
 });

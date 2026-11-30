@@ -8,7 +8,11 @@ import { NotificationsModule } from "../notifications/notifications.module.js";
 import { OrganizersModule } from "../organizers/organizers.module.js";
 import { TripsModule } from "../trips/trips.module.js";
 import { TelegramClaudeImportGateway, TripImportGateway } from "./trip-import.gateway.js";
-import { TripImportsController } from "./trip-imports.controller.js";
+import {
+  ImportedPostAttributionController,
+  TripImportsController,
+  TripSourceRevisionController,
+} from "./trip-imports.controller.js";
 import { TripImportsScheduler } from "./trip-imports.scheduler.js";
 import { TripImportsService } from "./trip-imports.service.js";
 
@@ -20,7 +24,7 @@ import { TripImportsService } from "./trip-imports.service.js";
     OrganizersModule,
     TripsModule,
   ],
-  controllers: [TripImportsController],
+  controllers: [TripImportsController, ImportedPostAttributionController, TripSourceRevisionController],
   providers: [
     TripImportsService,
     TripImportsScheduler,

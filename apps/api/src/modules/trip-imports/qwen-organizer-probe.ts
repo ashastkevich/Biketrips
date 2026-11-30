@@ -56,7 +56,7 @@ for (const row of rows) {
   );
   const trip = result.extraction?.trip;
   console.log(`\n${row.url}`);
-  console.log(`  clubName:         ${trip?.clubName}`);
-  console.log(`  leaderUsernames:  ${JSON.stringify(trip?.leaderUsernames)}`);
-  console.log(`  leaderName:       ${trip?.leaderName}`);
+  console.log(`  organizations:    ${JSON.stringify(trip?.attribution.organizations)}`);
+  console.log(`  people:           ${JSON.stringify(trip?.attribution.people)}`);
+  console.log(`  contacts:         ${JSON.stringify(trip?.attribution.contacts)}`);
 }

@@ -47,6 +47,33 @@ export type PostKind = (typeof postKinds)[number];
 
 const nullableString = z.string().nullable();
 const nullableNumber = z.number().nullable();
+const extractionConfidence = z.enum(["low", "medium", "high"]);
+
+export const extractedAttributionSchema = z.object({
+  organizations: z.array(z.object({
+    name: z.string(),
+    role: z.enum(["organizer", "co_organizer", "partner", "mentioned"]),
+    telegram: nullableString,
+    url: nullableString,
+    evidence: z.string(),
+    confidence: extractionConfidence,
+  })),
+  people: z.array(z.object({
+    name: nullableString,
+    telegram: nullableString,
+    role: z.enum(["organizer", "leader", "co_leader", "contact", "registration"]),
+    evidence: z.string(),
+    confidence: extractionConfidence,
+  })),
+  contacts: z.array(z.object({
+    label: nullableString,
+    telegram: nullableString,
+    url: nullableString,
+    role: z.enum(["questions", "registration", "other"]),
+    evidence: z.string(),
+  })),
+  sourceUsage: z.enum(["own_announcement", "repost", "third_party_announcement", "unknown"]),
+});
 
 export const extractedTripSchema = z.object({
   title: z.string(),
@@ -68,9 +95,7 @@ export const extractedTripSchema = z.object({
   isPaid: z.boolean(),
   priceText: nullableString,
   minAge: nullableNumber,
-  clubName: nullableString,
-  leaderUsernames: z.array(z.string()),
-  leaderName: nullableString,
+  attribution: extractedAttributionSchema,
   registrationUrl: nullableString,
   routeUrl: nullableString,
   routeDescription: nullableString,
@@ -79,15 +104,67 @@ export const extractedTripSchema = z.object({
 });
 
 export const postExtractionSchema = z.object({
+  schemaVersion: z.literal(2).default(2),
   kind: z.enum(postKinds),
   kindReason: z.string(),
   trip: extractedTripSchema.nullable(),
-  confidence: z.enum(["low", "medium", "high"]),
+  confidence: extractionConfidence,
   notes: nullableString,
 });
 
+export type ExtractedAttribution = z.infer<typeof extractedAttributionSchema>;
 export type ExtractedTrip = z.infer<typeof extractedTripSchema>;
 export type PostExtraction = z.infer<typeof postExtractionSchema>;
+
+/** Reads the pre-v2 saved extraction without repeating model calls during shadow comparison. */
+export function adaptPostExtraction(value: unknown): PostExtraction {
+  const parsed = postExtractionSchema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  const legacy = value as {
+    kind: PostKind;
+    kindReason: string;
+    confidence: "low" | "medium" | "high";
+    notes: string | null;
+    trip: (Omit<ExtractedTrip, "attribution"> & {
+      clubName: string | null;
+      leaderUsernames: string[];
+      leaderName: string | null;
+    }) | null;
+  };
+  if (!legacy?.kind || !postKinds.includes(legacy.kind)) {
+    throw new Error("Unsupported imported post extraction");
+  }
+  const trip = legacy.trip;
+  return {
+    schemaVersion: 2,
+    kind: legacy.kind,
+    kindReason: legacy.kindReason,
+    confidence: legacy.confidence,
+    notes: legacy.notes,
+    trip: trip ? {
+      ...trip,
+      attribution: {
+        organizations: trip.clubName ? [{
+          name: trip.clubName,
+          role: "organizer" as const,
+          telegram: null,
+          url: null,
+          evidence: `Legacy clubName: ${trip.clubName}`,
+          confidence: "medium" as const,
+        }] : [],
+        people: trip.leaderUsernames.map((telegram, index) => ({
+          name: index === 0 ? trip.leaderName : null,
+          telegram,
+          role: index === 0 && !trip.clubName ? "organizer" as const : "leader" as const,
+          evidence: "Legacy leaderUsernames",
+          confidence: "medium" as const,
+        })),
+        contacts: [],
+        sourceUsage: "unknown" as const,
+      },
+    } : null,
+  };
+}
 
 export const extractionSystemPrompt = `You turn Russian-language Telegram announcements of group bike rides into structured data for BikeTrips, a Moscow ride catalogue. Each request contains one channel post. Links in the post appear as Markdown, [label](url), and bold, italic, underlined and struck-through text as <b>, <i>, <u> and <s> tags; leave both out of the extracted values. The site shows the post text itself as the trip description, so you only extract fields.
 
@@ -115,8 +192,10 @@ Rules for trip fields:
 - difficulty: beginner (short, easy, newcomers welcome), easy, medium (for regular riders, some climbs), hard (long distance, noticeable climbing), sport (high speed, fitness required). Set difficultyIsGuess to true when you infer it from distance and pace instead of the post naming it.
 - isPaid / priceText: whether participation costs money and the price as written.
 - minAge: e.g. 18 for "18+".
-- clubName: the club or organizing team the post names as organizing the ride. When the post is the channel's own announcement ("мы едем", "наш клуб") and names no other organizer, use the channel name from the Channel line — but only when the post also names no leaders or contacts (see leaderUsernames): if any person is named, leave clubName null so that person becomes the organizer. Null when the post does not say who organizes.
-- leaderUsernames: Telegram usernames of leaders or organizers without "@", the main leader first. When the post names no leader but gives a contact for questions or sign-up ("связь", "вопросы", "запись", "координатор"), that contact is the organizer: put their username first. leaderName: that first leader's name as the post writes it next to the username ("Андрей" in "ведёт Андрей @andrey_ep"); null when only the username is given.
+- attribution.organizations: clubs and teams separately from people. Use organizer only for an explicit organizing role; co_organizer for explicitly equal organizers; partner and mentioned never imply responsibility. Copy the exact supporting phrase into evidence.
+- attribution.people: a person is organizer or leader only when the post explicitly says they organize or lead. A username after "вопросы", "связь", "запись", "координатор" or a bot link is contact/registration, never organizer without a separate explicit statement of responsibility. Do not promote a leader to organizer merely because no club is named.
+- attribution.contacts: keep question and registration contacts even when the same person is also a leader. Never use contacts alone to infer an organizer.
+- attribution.sourceUsage: own_announcement only when the channel speaks about its own ride; repost for forwarded announcements; third_party_announcement for another organizer's ride; unknown when unclear. Never infer an organizer from the channel name alone.
 - registrationUrl: the link where people sign up or ask questions (chat, contact, form). Null when the post only says to sign up in the comments.
 - routeUrl: a link to the track or route map (Strava, Komoot, RideWithGPS, Yandex route), if any.
 - routeDescription, equipmentRequirements, rules: short Russian texts if the post has them.
@@ -357,9 +436,14 @@ export function buildTripDraft(post: TelegramChannelPost, trip: ExtractedTrip): 
     // Sign-up usually happens in the post comments when no other link is given.
     externalRegistrationUrl: trip.registrationUrl ?? post.url,
     routeUrl: trip.routeUrl,
-    clubName: trip.clubName,
-    leaderUsernames: trip.leaderUsernames.map((username) => username.replace(/^@/, "")),
-    leaderName: trip.leaderName,
+    clubName: trip.attribution.organizations.find((organization) =>
+      organization.role === "organizer" || organization.role === "co_organizer")?.name ?? null,
+    leaderUsernames: trip.attribution.people
+      .filter((person) => ["organizer", "leader", "co_leader"].includes(person.role))
+      .map((person) => person.telegram?.replace(/^@/, ""))
+      .filter((username): username is string => Boolean(username)),
+    leaderName: trip.attribution.people.find((person) =>
+      ["organizer", "leader", "co_leader"].includes(person.role))?.name ?? null,
     isPaid: trip.isPaid,
     priceText: trip.priceText,
   };

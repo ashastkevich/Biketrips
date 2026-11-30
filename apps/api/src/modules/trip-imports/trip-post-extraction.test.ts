@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { TelegramChannelPost } from "./telegram-channel-preview.js";
 import {
+  adaptPostExtraction,
   buildTripDraft,
   combineMoscowDateTime,
+  extractionSystemPrompt,
   formatPostForPrompt,
+  postExtractionSchema,
   type ExtractedTrip,
 } from "./trip-post-extraction.js";
 
@@ -41,9 +44,12 @@ const trip: ExtractedTrip = {
   isPaid: false,
   priceText: null,
   minAge: null,
-  clubName: "МТБ Красногорск, СЗАО",
-  leaderUsernames: ["@Kasolles"],
-  leaderName: null,
+  attribution: {
+    organizations: [{ name: "МТБ Красногорск, СЗАО", role: "organizer", telegram: null, url: null, evidence: "организует клуб", confidence: "high" }],
+    people: [{ name: null, telegram: "@Kasolles", role: "leader", evidence: "ведёт @Kasolles", confidence: "high" }],
+    contacts: [],
+    sourceUsage: "third_party_announcement",
+  },
   registrationUrl: null,
   routeUrl: null,
   routeDescription: null,
@@ -137,5 +143,38 @@ describe("formatPostForPrompt", () => {
     expect(prompt).toContain("понедельник, 12 октября 2026");
     expect(prompt).toContain("21:56");
     expect(prompt).toContain("<post>\nСб. 17 Октября, старт 9-15\n</post>");
+  });
+});
+
+
+describe("versioned extraction contract", () => {
+  it("IMP-023 adapts a legacy saved extraction without another model call", () => {
+    const { attribution: _attribution, ...tripFields } = trip;
+    const legacy = {
+      kind: "single_trip",
+      kindReason: "Старый анонс",
+      confidence: "high",
+      notes: null,
+      trip: {
+        ...tripFields,
+        clubName: "Старый клуб",
+        leaderUsernames: ["OldLeader"],
+        leaderName: "Анна",
+      },
+    };
+    expect(adaptPostExtraction(legacy)).toMatchObject({
+      schemaVersion: 2,
+      trip: { attribution: {
+        organizations: [expect.objectContaining({ name: "Старый клуб", role: "organizer" })],
+        people: [expect.objectContaining({ telegram: "OldLeader", role: "leader" })],
+        sourceUsage: "unknown",
+      } },
+    });
+  });
+
+  it("validates v2 and explicitly forbids contact-to-organizer inference", () => {
+    expect(postExtractionSchema.parse({ schemaVersion: 2, kind: "single_trip", kindReason: "ok", trip, confidence: "high", notes: null }).schemaVersion).toBe(2);
+    expect(extractionSystemPrompt).toContain("never organizer without a separate explicit statement");
+    expect(extractionSystemPrompt).toContain("Never infer an organizer from the channel name alone");
   });
 });
