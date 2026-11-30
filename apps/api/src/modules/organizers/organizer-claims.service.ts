@@ -25,7 +25,7 @@ import { OrganizerEntity } from "../../infrastructure/database/entities/organize
 import { TelegramAccountEntity } from "../../infrastructure/database/entities/telegram-account.entity.js";
 import { AuditService } from "../audit/audit.service.js";
 import { NotificationsService } from "../notifications/notifications.service.js";
-import { assertSensitiveActionToken } from "../auth/sensitive-action.js";
+import { consumeSensitiveActionToken } from "../auth/sensitive-action.js";
 import { normalizeTelegramUsername } from "./imported-organizers.service.js";
 import type { OrganizerAccessActor } from "./organizer-access.service.js";
 import { TelegramClaimGateway, type TelegramChatVerification } from "./telegram-claim.gateway.js";
@@ -222,9 +222,9 @@ export class OrganizerClaimsService {
     comment: string,
     reauthToken: string,
   ): Promise<OrganizerClaimRequest> {
-    assertSensitiveActionToken(reauthToken, actor.id);
     if (!comment.trim()) throw new BadRequestException("Укажите основание решения");
     const result = await this.dataSource.transaction(async (manager) => {
+      await consumeSensitiveActionToken(manager, reauthToken, actor.id);
       const request = await this.lockRequest(manager, id, { organizer: true });
       if (request.status !== "pending") throw new ConflictException("Состояние заявки уже изменилось");
       const organizer = await this.lockOrganizer(manager, request.organizerId);

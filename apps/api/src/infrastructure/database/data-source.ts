@@ -15,6 +15,7 @@ import { OrganizerInvitationEntity } from "./entities/organizer-invitation.entit
 import { OrganizerMembershipEntity } from "./entities/organizer-membership.entity.js";
 import { OrganizerEntity } from "./entities/organizer.entity.js";
 import { RouteFileEntity } from "./entities/route-file.entity.js";
+import { SensitiveActionTokenEntity } from "./entities/sensitive-action-token.entity.js";
 import { TelegramAccountEntity } from "./entities/telegram-account.entity.js";
 import { TelegramLoginNonceEntity } from "./entities/telegram-login-nonce.entity.js";
 import { TripLeaderEntity } from "./entities/trip-leader.entity.js";
@@ -51,6 +52,7 @@ import { LinkTripLeaderInvitations1739800000000 } from "./migrations/17398000000
 import { BackfillOrganizerTripAttribution1739900000000 } from "./migrations/1739900000000-BackfillOrganizerTripAttribution.js";
 import { AddImportedSourceRevisions1740000000000 } from "./migrations/1740000000000-AddImportedSourceRevisions.js";
 import { AddOrganizerMergeTarget1740100000000 } from "./migrations/1740100000000-AddOrganizerMergeTarget.js";
+import { AddSensitiveActionTokens1740200000000 } from "./migrations/1740200000000-AddSensitiveActionTokens.js";
 
 export const appDataSource = new DataSource({
   type: "postgres",
@@ -69,6 +71,7 @@ export const appDataSource = new DataSource({
     OrganizerMembershipEntity,
     OrganizerEntity,
     RouteFileEntity,
+    SensitiveActionTokenEntity,
     TelegramAccountEntity,
     TelegramLoginNonceEntity,
     TripEntity,
@@ -107,6 +110,7 @@ export const appDataSource = new DataSource({
     BackfillOrganizerTripAttribution1739900000000,
     AddImportedSourceRevisions1740000000000,
     AddOrganizerMergeTarget1740100000000,
+    AddSensitiveActionTokens1740200000000,
   ],
   synchronize: false,
 });

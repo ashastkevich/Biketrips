@@ -3,7 +3,7 @@ import { InjectDataSource } from "@nestjs/typeorm";
 import { DataSource, In, IsNull } from "typeorm";
 
 import { AuditService } from "../audit/audit.service.js";
-import { assertSensitiveActionToken } from "../auth/sensitive-action.js";
+import { consumeSensitiveActionToken } from "../auth/sensitive-action.js";
 import { ImportSourceEntity } from "../../infrastructure/database/entities/import-source.entity.js";
 import { OrganizerAliasEntity } from "../../infrastructure/database/entities/organizer-alias.entity.js";
 import { OrganizerClaimRequestEntity } from "../../infrastructure/database/entities/organizer-claim-request.entity.js";
@@ -21,9 +21,9 @@ export class OrganizerMergesService {
 
   async merge(sourceId: string, targetId: string, actor: OrganizerAccessActor, reauthToken: string) {
     if (actor.role !== "admin") throw new NotFoundException("Organizer merge not found");
-    assertSensitiveActionToken(reauthToken, actor.id);
     if (sourceId === targetId) throw new BadRequestException("Выберите два разных профиля");
     return this.dataSource.transaction(async (manager) => {
+      await consumeSensitiveActionToken(manager, reauthToken, actor.id);
       // Stable order prevents deadlocks when two admins choose opposite directions.
       const [firstId, secondId] = [sourceId, targetId].sort();
       const locked = await manager.getRepository(OrganizerEntity).find({

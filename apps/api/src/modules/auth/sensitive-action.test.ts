@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import jwt from "jsonwebtoken";
 
-import { assertSensitiveActionToken, issueSensitiveActionToken } from "./sensitive-action.js";
+import { issueSensitiveActionToken, verifySensitiveActionToken } from "./sensitive-action.js";
 
 process.env.JWT_SECRET = "sensitive-action-test-secret";
 
@@ -13,13 +13,13 @@ describe("sensitive action tokens", () => {
     expect(expiresIn).toBe(600);
     expect(payload).toMatchObject({ sub: "user-1", purpose: "sensitive_action" });
     expect(payload).toHaveProperty("jti");
-    expect(() => assertSensitiveActionToken(reauthToken, "user-1")).not.toThrow();
-    expect(() => assertSensitiveActionToken(reauthToken, "user-2")).toThrow();
+    expect(() => verifySensitiveActionToken(reauthToken, "user-1")).not.toThrow();
+    expect(() => verifySensitiveActionToken(reauthToken, "user-2")).toThrow();
   });
 
   it("rejects an ordinary access token even for the same user", () => {
     const accessToken = jwt.sign({ sub: "user-1", role: "user" }, process.env.JWT_SECRET!);
-    expect(() => assertSensitiveActionToken(accessToken, "user-1")).toThrow();
+    expect(() => verifySensitiveActionToken(accessToken, "user-1")).toThrow();
   });
 
   it("rejects a token with another purpose", () => {
@@ -28,6 +28,6 @@ describe("sensitive action tokens", () => {
       process.env.JWT_SECRET!,
       { expiresIn: "10m" },
     );
-    expect(() => assertSensitiveActionToken(token, "user-1")).toThrow();
+    expect(() => verifySensitiveActionToken(token, "user-1")).toThrow();
   });
 });

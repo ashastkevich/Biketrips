@@ -206,6 +206,27 @@ describeDatabase("ClubsService PostgreSQL integration", () => {
     })).toBeNull();
   });
 
+  it("burns a step-up confirmation once and keeps it usable after a failed action", async () => {
+    const owner = await createUser("Reauth owner");
+    const outsider = await createUser("Reauth outsider");
+    const first = await service.createClub(actor(owner.id), { displayName: "Reauth first" });
+    const second = await service.createClub(actor(owner.id), { displayName: "Reauth second" });
+    const token = issueSensitiveActionToken(owner.id).reauthToken;
+
+    // The action fails on permissions, so the confirmation must survive the rollback.
+    await expect(service.archive(first.organizer.id, actor(outsider.id), token))
+      .rejects.toMatchObject({ status: 403 });
+    await service.archive(first.organizer.id, actor(owner.id), token);
+
+    // One confirmation authorizes one action, not ten minutes of them.
+    await expect(service.archive(second.organizer.id, actor(owner.id), token))
+      .rejects.toMatchObject({ status: 403 });
+    const archived = await service.archive(
+      second.organizer.id, actor(owner.id), issueSensitiveActionToken(owner.id).reauthToken,
+    );
+    expect(archived.archivedAt).toBeTruthy();
+  });
+
   it("scopes the audit journal and removes sensitive legacy metadata", async () => {
     const owner = await createUser("Audit owner");
     const admin = await createUser("Audit admin");

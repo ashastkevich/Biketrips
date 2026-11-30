@@ -29,7 +29,7 @@ import { TripEntity } from "../../infrastructure/database/entities/trip.entity.j
 import { UserEntity } from "../../infrastructure/database/entities/user.entity.js";
 import { AuditService } from "../audit/audit.service.js";
 import { NotificationsService } from "../notifications/notifications.service.js";
-import { assertSensitiveActionToken } from "../auth/sensitive-action.js";
+import { consumeSensitiveActionToken } from "../auth/sensitive-action.js";
 import type { OrganizerAccessActor } from "./organizer-access.service.js";
 import type {
   CreateClubDto,
@@ -229,7 +229,6 @@ export class ClubsService {
   }
 
   async requestOwnershipTransfer(organizerId: string, actor: OrganizerAccessActor, dto: OwnershipTransferDto) {
-    assertSensitiveActionToken(dto.reauthToken, actor.id);
     return this.createInvitationInternal(
       organizerId,
       actor,
@@ -242,12 +241,15 @@ export class ClubsService {
   private async createInvitationInternal(
     organizerId: string,
     actor: OrganizerAccessActor,
-    dto: InvitationTarget & { role?: "admin" | "trip_organizer" },
+    dto: InvitationTarget & { role?: "admin" | "trip_organizer"; reauthToken?: string },
     kind: "club_membership" | "ownership_transfer",
     previousOwnerRole: "admin" | "trip_organizer" | null,
   ) {
     this.validateTarget(dto);
     const result = await this.dataSource.transaction(async (manager) => {
+      if (kind === "ownership_transfer") {
+        await consumeSensitiveActionToken(manager, dto.reauthToken ?? "", actor.id);
+      }
       const club = await this.lockClub(manager, organizerId);
       this.assertClubActive(club);
       const role = kind === "ownership_transfer" ? "owner" : dto.role!;
@@ -527,8 +529,8 @@ export class ClubsService {
   }
 
   async archive(organizerId: string, actor: OrganizerAccessActor, reauthToken: string) {
-    assertSensitiveActionToken(reauthToken, actor.id);
     return this.dataSource.transaction(async (manager) => {
+      await consumeSensitiveActionToken(manager, reauthToken, actor.id);
       const club = await this.lockClub(manager, organizerId);
       await this.requireMembership(manager, organizerId, actor, ["owner"]);
       this.assertClubActive(club);
