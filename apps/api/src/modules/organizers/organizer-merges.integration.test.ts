@@ -1,0 +1,93 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import pg from "pg";
+import { DataSource, type DataSourceOptions } from "typeorm";
+
+import { appDataSource } from "../../infrastructure/database/data-source.js";
+import { AuditEventEntity } from "../../infrastructure/database/entities/audit-event.entity.js";
+import { OrganizerMembershipEntity } from "../../infrastructure/database/entities/organizer-membership.entity.js";
+import { OrganizerEntity } from "../../infrastructure/database/entities/organizer.entity.js";
+import { UserEntity } from "../../infrastructure/database/entities/user.entity.js";
+import { issueSensitiveActionToken } from "../auth/sensitive-action.js";
+import { OrganizerMergesService } from "./organizer-merges.service.js";
+import { OrganizersService } from "./organizers.service.js";
+import { TripEntity } from "../../infrastructure/database/entities/trip.entity.js";
+
+const adminUrlValue = process.env.TEST_DATABASE_ADMIN_URL;
+const describeDatabase = describe.skipIf(!adminUrlValue);
+let adminClient: pg.Client;
+let dataSource: DataSource;
+let databaseName = "";
+let service: OrganizerMergesService;
+
+async function createUser(name: string, role: "user" | "admin" = "user") {
+  return dataSource.getRepository(UserEntity).save(dataSource.getRepository(UserEntity).create({ name, role }));
+}
+async function createClub(userId: string, displayName: string) {
+  const club = await dataSource.getRepository(OrganizerEntity).save(dataSource.getRepository(OrganizerEntity).create({
+    displayName, kind: "club", userId, isClaimed: true, claimedAt: new Date(), isVerified: false,
+  }));
+  await dataSource.getRepository(OrganizerMembershipEntity).save(dataSource.getRepository(OrganizerMembershipEntity).create({
+    organizerId: club.id, userId, role: "owner", status: "active", createdByUserId: userId,
+  }));
+  return club;
+}
+
+describeDatabase("OrganizerMergesService PostgreSQL integration", () => {
+  beforeAll(async () => {
+    const adminUrl = new URL(adminUrlValue!);
+    if (!new Set(["localhost", "127.0.0.1", "::1"]).has(adminUrl.hostname)) throw new Error("Local database required");
+    databaseName = `biketrips_merges_${randomUUID().replaceAll("-", "")}`;
+    adminClient = new pg.Client({ connectionString: adminUrlValue });
+    await adminClient.connect();
+    await adminClient.query(`CREATE DATABASE "${databaseName}"`);
+    const testUrl = new URL(adminUrlValue!);
+    testUrl.pathname = `/${databaseName}`;
+    dataSource = new DataSource({ ...appDataSource.options, url: testUrl.toString() } as DataSourceOptions);
+    await dataSource.initialize();
+    await dataSource.runMigrations();
+    service = new OrganizerMergesService(dataSource);
+  }, 60_000);
+
+  afterAll(async () => {
+    await dataSource?.destroy();
+    await adminClient?.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+    await adminClient?.end();
+  });
+
+  it("merges an unclaimed duplicate, preserves its public resolution and audits both sides", async () => {
+    const admin = await createUser("Admin", "admin");
+    const user = await createUser("Owner");
+    const target = await createClub(user.id, "Canonical club");
+    const source = await dataSource.getRepository(OrganizerEntity).save(dataSource.getRepository(OrganizerEntity).create({
+      displayName: "Duplicate", kind: "club", userId: user.id, isClaimed: false, isVerified: false,
+    }));
+    const result = await service.merge(source.id, target.id, { id: admin.id, role: "admin" }, issueSensitiveActionToken(admin.id).reauthToken);
+    expect(result).toMatchObject({ sourceId: source.id, targetId: target.id });
+    const merged = await dataSource.getRepository(OrganizerEntity).findOneByOrFail({ id: source.id });
+    expect(merged).toMatchObject({ mergedIntoOrganizerId: target.id, isClaimed: false });
+    expect(merged.archivedAt).not.toBeNull();
+    const publicProfiles = new OrganizersService(dataSource.getRepository(OrganizerEntity), dataSource.getRepository(TripEntity));
+    await expect(publicProfiles.get(source.id)).resolves.toMatchObject({ id: target.id, displayName: target.displayName });
+    expect(await dataSource.getRepository(AuditEventEntity).count({ where: [
+      { organizerId: source.id, action: "organizer.merged" }, { organizerId: target.id, action: "organizer.merge_received" },
+    ] })).toBe(2);
+  });
+
+  it("never silently transfers active memberships", async () => {
+    const admin = await createUser("Admin two", "admin");
+    const user = await createUser("Owner two");
+    const target = await createClub(user.id, "Target");
+    const source = await createClub(user.id, "Source");
+    await expect(service.merge(source.id, target.id, { id: admin.id, role: "admin" }, issueSensitiveActionToken(admin.id).reauthToken))
+      .rejects.toMatchObject({ status: 409 });
+    expect((await dataSource.getRepository(OrganizerEntity).findOneByOrFail({ id: source.id })).mergedIntoOrganizerId).toBeNull();
+  });
+
+  it("requires platform admin and reauthentication", async () => {
+    const user = await createUser("Ordinary user");
+    const target = await createClub(user.id, "Target two");
+    const source = await createClub(user.id, "Source two");
+    await expect(service.merge(source.id, target.id, { id: user.id, role: "user" }, "bad")).rejects.toMatchObject({ status: 404 });
+  });
+});
