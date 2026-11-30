@@ -30,6 +30,216 @@ export type PaceType = (typeof paceTypes)[number];
 export const userRoles = ["user", "admin"] as const;
 export type UserRole = (typeof userRoles)[number];
 
+export const organizerKinds = ["person", "club"] as const;
+export type OrganizerKind = (typeof organizerKinds)[number];
+
+export const organizerMembershipRoles = ["owner", "admin", "trip_organizer"] as const;
+export type OrganizerMembershipRole = (typeof organizerMembershipRoles)[number];
+
+export interface OrganizerCapabilities {
+  canCreateTrip: boolean;
+  canManageClub: boolean;
+  canManageTeam: boolean;
+  canTransferOwnership: boolean;
+  canArchive: boolean;
+}
+
+/** Club permissions are computed from the current database membership, never from JWT claims. */
+export function getOrganizerCapabilities(
+  role: OrganizerMembershipRole,
+  archived = false,
+): OrganizerCapabilities {
+  const isManager = role === "owner" || role === "admin";
+  return {
+    canCreateTrip: !archived,
+    canManageClub: isManager && !archived,
+    canManageTeam: isManager && !archived,
+    canTransferOwnership: role === "owner" && !archived,
+    canArchive: role === "owner" && !archived,
+  };
+}
+
+export function canInviteClubRole(
+  actorRole: OrganizerMembershipRole,
+  invitedRole: "admin" | "trip_organizer" | "owner",
+): boolean {
+  if (invitedRole === "owner") return actorRole === "owner";
+  if (invitedRole === "admin") return actorRole === "owner";
+  return actorRole === "owner" || actorRole === "admin";
+}
+
+export function canRevokeClubRole(
+  actorRole: OrganizerMembershipRole,
+  targetRole: OrganizerMembershipRole,
+): boolean {
+  if (targetRole === "owner") return false;
+  if (targetRole === "admin") return actorRole === "owner";
+  return actorRole === "owner" || actorRole === "admin";
+}
+
+export interface OrganizerContext {
+  organizer: {
+    id: string;
+    kind: "person" | "club";
+    displayName: string;
+    avatarUrl: string | null;
+    bio: string | null;
+    contactUrl: string | null;
+    cityId: string | null;
+    isVerified: boolean;
+    archivedAt: string | null;
+  };
+  membershipRole: OrganizerMembershipRole;
+  capabilities: OrganizerCapabilities;
+}
+
+export interface ClubInvitationPreview {
+  id: string;
+  kind: "club_membership" | "ownership_transfer";
+  role: "owner" | "admin" | "trip_organizer";
+  organizer: { id: string; displayName: string };
+  status: InvitationStatus;
+  expiresAt: string;
+}
+
+export interface CreateClubInput {
+  displayName: string;
+  bio?: string;
+  cityId?: string;
+  contactUrl?: string;
+}
+
+export interface ClubInvitationInput {
+  role: "admin" | "trip_organizer";
+  userId?: string;
+  email?: string;
+  telegramUsername?: string;
+}
+
+export interface ClubMember {
+  id: string;
+  role: OrganizerMembershipRole;
+  status: MembershipStatus;
+  createdAt: string;
+  revokedAt: string | null;
+  user: { id: string; name: string; email: string | null; telegramUsername: string | null };
+}
+
+export interface ClubAuditEvent {
+  id: string;
+  action: string;
+  targetType: string;
+  targetId: string | null;
+  actorUserId: string | null;
+  requestId: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export const tripLeaderRole = "trip_leader" as const;
+export type OrganizerAccessRole = OrganizerMembershipRole | typeof tripLeaderRole;
+
+export const membershipStatuses = ["active", "revoked"] as const;
+export type MembershipStatus = (typeof membershipStatuses)[number];
+
+export const invitationKinds = ["club_membership", "trip_leader", "ownership_transfer"] as const;
+export type InvitationKind = (typeof invitationKinds)[number];
+
+export const organizerInvitationRoles = [
+  "owner",
+  "admin",
+  "trip_organizer",
+  "trip_leader",
+] as const;
+export type OrganizerInvitationRole = (typeof organizerInvitationRoles)[number];
+
+export const invitationStatuses = ["pending", "accepted", "revoked", "expired"] as const;
+export type InvitationStatus = (typeof invitationStatuses)[number];
+
+export const tripLeaderStatuses = ["pending", "active", "revoked"] as const;
+export type TripLeaderStatus = (typeof tripLeaderStatuses)[number];
+
+export const tripLeaderSources = ["native", "telegram_import", "manual"] as const;
+export type TripLeaderSource = (typeof tripLeaderSources)[number];
+
+export const externalIdentityProviders = [
+  "telegram_user",
+  "telegram_channel",
+  "website",
+  "vk",
+] as const;
+export type ExternalIdentityProvider = (typeof externalIdentityProviders)[number];
+
+export const organizerAliasKinds = ["telegram_username", "display_name", "url"] as const;
+export type OrganizerAliasKind = (typeof organizerAliasKinds)[number];
+
+export const organizerClaimMethods = [
+  "telegram_chat_member",
+  "verification_code",
+  "manual",
+] as const;
+export type OrganizerClaimMethod = (typeof organizerClaimMethods)[number];
+
+export const claimStatuses = ["pending", "approved", "rejected", "cancelled"] as const;
+export type ClaimStatus = (typeof claimStatuses)[number];
+
+export interface OrganizerClaimRequest {
+  id: string;
+  organizer: { id: string; displayName: string; kind: "person" | "club" };
+  method: OrganizerClaimMethod;
+  status: ClaimStatus;
+  provider: string | null;
+  externalId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  reviewedAt: string | null;
+  decisionComment: string | null;
+}
+
+export interface AdminOrganizerClaimRequest extends OrganizerClaimRequest {
+  requester: { id: string; name: string };
+  evidence: Record<string, unknown>;
+}
+
+export interface OrganizerClaimVerification {
+  request: OrganizerClaimRequest;
+  outcome: "approved" | "pending" | "access_requested";
+}
+
+export const importSourceAttributionModes = ["own_club", "mixed", "aggregator"] as const;
+export type ImportSourceAttributionMode = (typeof importSourceAttributionModes)[number];
+
+export const attributionStatuses = ["resolved", "needs_review", "unknown"] as const;
+export type AttributionStatus = (typeof attributionStatuses)[number];
+
+export const tripManagementModes = ["platform", "organizer"] as const;
+export type TripManagementMode = (typeof tripManagementModes)[number];
+
+export const sourceSyncModes = ["automatic", "compare", "locked"] as const;
+export type SourceSyncMode = (typeof sourceSyncModes)[number];
+
+export interface ResolutionCandidate {
+  organizerId: string;
+  displayName: string;
+  matchedBy: "external_identity" | "alias" | "name_city" | "source_default";
+  evidence: string;
+}
+
+export interface ImportedLeaderResolution {
+  personOrganizerId: string;
+  isPrimary: boolean;
+}
+
+export interface OrganizerResolution {
+  status: AttributionStatus;
+  organizerId: string | null;
+  leaderPersonOrganizerIds: string[];
+  leaders: ImportedLeaderResolution[];
+  candidates: ResolutionCandidate[];
+  reasons: string[];
+  algorithmVersion: string;
+}
+
 export interface AuthenticatedUser {
   id: string;
   role: UserRole;
@@ -138,7 +348,7 @@ export interface TripSummary {
   title: string;
   cityId: string;
   city: string;
-  organizerId: string;
+  organizerId: string | null;
   startDateTime: string;
   startLocationName: string;
   /** Null only for imported trips whose post did not state it ("Не указано"). */
@@ -191,9 +401,50 @@ export interface TripUpdate {
   createdAt: string;
 }
 
+export interface TripLeader {
+  id: string;
+  personOrganizerId: string;
+  displayName: string;
+  avatarUrl: string | null;
+  isPrimary: boolean;
+  isPublic: boolean;
+  canManage: boolean;
+  status: TripLeaderStatus;
+  acceptedAt: string | null;
+}
+
+export interface LeadingTrip extends TripLeader {
+  trip: TripSummary;
+}
+
+export interface CreateTripLeaderInput {
+  userId?: string;
+  telegramUsername?: string;
+  isPrimary?: boolean;
+  isPublic?: boolean;
+  canManage?: boolean;
+}
+
+export interface UpdateTripLeaderInput {
+  isPrimary?: boolean;
+  isPublic?: boolean;
+  canManage?: boolean;
+}
+
+export interface TripLeaderInvitationPreview {
+  id: string;
+  kind: "trip_leader";
+  role: "trip_leader";
+  organizer: { id: string; displayName: string };
+  trip: { id: string; title: string };
+  status: InvitationStatus;
+  expiresAt: string;
+}
+
+export type InvitationPreview = ClubInvitationPreview | TripLeaderInvitationPreview;
+
 export interface TripOrganizer {
   id: string;
-  userId: string;
   displayName: string;
   isVerified: boolean;
   /**
@@ -214,7 +465,7 @@ export const organizerBioMaxLength = 500;
  */
 export interface OrganizerProfile {
   id: string;
-  userId: string;
+  kind: "person" | "channel" | "club";
   displayName: string;
   avatarUrl: string | null;
   city: string | null;
@@ -236,7 +487,18 @@ export interface UpdateOrganizerProfileInput {
   bio: string;
 }
 
+export interface TripViewerCapabilities {
+  canEditTrip: boolean;
+  canManageParticipants: boolean;
+  canManageLeaders: boolean;
+  canExportParticipants: boolean;
+}
+
 export interface TripDetail extends TripSummary {
+  viewerCapabilities: TripViewerCapabilities;
+  managementMode: TripManagementMode;
+  sourceSyncMode: SourceSyncMode;
+  hasSourceRevision: boolean;
   description: string;
   /**
    * Who leads an imported ride, as named in the post; null when the post does not say.
@@ -253,7 +515,8 @@ export interface TripDetail extends TripSummary {
   routeGpxFileName: string | null;
   routeGpxDownloadUrl: string | null;
   registrationMode: RegistrationMode;
-  organizer: TripOrganizer;
+  organizer: TripOrganizer | null;
+  leaders: TripLeader[];
   participants: TripParticipant[];
   waitlist: TripWaitlistEntry[];
   updates: TripUpdate[];
@@ -279,7 +542,8 @@ export interface CreateTripInput {
   maxParticipants?: number | null;
   registrationMode?: RegistrationMode;
   coverImage?: string;
-  organizerId: string;
+  /** Omit for the actor's personal organizer profile; a club requires an active membership. */
+  organizerId?: string;
   cityId: string;
 }
 
@@ -328,6 +592,20 @@ export interface ImportedPostSummary {
   tripSlug: string | null;
   tripTitle: string | null;
   extractedAt: string | null;
+}
+
+export interface ImportedPostAttribution {
+  id: string;
+  url: string;
+  tripId: string;
+  status: AttributionStatus;
+  organizerId: string | null;
+  organizerName: string | null;
+  resolution: OrganizerResolution | null;
+  reviewedByUserId: string | null;
+  reviewedAt: string | null;
+  sourceRevision: Record<string, unknown> | null;
+  sourceRevisionReceivedAt: string | null;
 }
 
 export interface ImportSourceSummary {

@@ -16,6 +16,9 @@ export class TelegramLoginNonceEntity {
   @Column({ name: "requested_user_id", type: "uuid", nullable: true })
   requestedUserId!: string | null;
 
+  @Column({ type: "text", default: "login" })
+  purpose!: "login" | "sensitive_action";
+
   @Column({ type: "text", default: "pending" })
   status!: "pending" | "confirmed" | "consumed";
 

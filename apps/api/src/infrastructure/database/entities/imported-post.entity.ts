@@ -1,3 +1,4 @@
+import type { AttributionStatus, ImportedPostStatus } from "@biketrips/domain";
 import {
   Column,
   CreateDateColumn,
@@ -10,10 +11,9 @@ import {
   type Relation,
 } from "typeorm";
 
-import type { ImportedPostStatus } from "@biketrips/domain";
-
 import { ImportSourceEntity } from "./import-source.entity.js";
 import { TripEntity } from "./trip.entity.js";
+import { UserEntity } from "./user.entity.js";
 
 /** One channel post seen by the importer, with what the model made of it. */
 @Entity("imported_posts")
@@ -53,6 +53,28 @@ export class ImportedPostEntity {
 
   @Column({ type: "jsonb", nullable: true })
   extraction!: Record<string, unknown> | null;
+
+  @Column({ name: "organizer_resolution", type: "jsonb", nullable: true })
+  organizerResolution!: Record<string, unknown> | null;
+
+  @Column({ name: "attribution_status", type: "text", nullable: true })
+  attributionStatus!: AttributionStatus | null;
+
+  @ManyToOne(() => UserEntity, { nullable: true, onDelete: "SET NULL" })
+  @JoinColumn({ name: "attribution_reviewed_by_user_id" })
+  attributionReviewedBy!: Relation<UserEntity | null>;
+
+  @Column({ name: "attribution_reviewed_by_user_id", type: "uuid", nullable: true })
+  attributionReviewedByUserId!: string | null;
+
+  @Column({ name: "attribution_reviewed_at", type: "timestamptz", nullable: true })
+  attributionReviewedAt!: Date | null;
+
+  @Column({ name: "source_revision", type: "jsonb", nullable: true })
+  sourceRevision!: Record<string, unknown> | null;
+
+  @Column({ name: "source_revision_received_at", type: "timestamptz", nullable: true })
+  sourceRevisionReceivedAt!: Date | null;
 
   @Column({ type: "text" })
   status!: ImportedPostStatus;

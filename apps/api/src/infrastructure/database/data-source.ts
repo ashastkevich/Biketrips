@@ -2,15 +2,22 @@ import "reflect-metadata";
 
 import { DataSource } from "typeorm";
 
+import { AuditEventEntity } from "./entities/audit-event.entity.js";
 import { CityEntity } from "./entities/city.entity.js";
 import { EmailAuthCodeEntity } from "./entities/email-auth-code.entity.js";
 import { ImportSourceEntity } from "./entities/import-source.entity.js";
 import { ImportedPostEntity } from "./entities/imported-post.entity.js";
 import { NotificationJobEntity } from "./entities/notification-job.entity.js";
+import { OrganizerAliasEntity } from "./entities/organizer-alias.entity.js";
+import { OrganizerClaimRequestEntity } from "./entities/organizer-claim-request.entity.js";
+import { OrganizerExternalIdentityEntity } from "./entities/organizer-external-identity.entity.js";
+import { OrganizerInvitationEntity } from "./entities/organizer-invitation.entity.js";
+import { OrganizerMembershipEntity } from "./entities/organizer-membership.entity.js";
 import { OrganizerEntity } from "./entities/organizer.entity.js";
 import { RouteFileEntity } from "./entities/route-file.entity.js";
 import { TelegramAccountEntity } from "./entities/telegram-account.entity.js";
 import { TelegramLoginNonceEntity } from "./entities/telegram-login-nonce.entity.js";
+import { TripLeaderEntity } from "./entities/trip-leader.entity.js";
 import { TripParticipantEntity } from "./entities/trip-participant.entity.js";
 import { TripUpdateEntity } from "./entities/trip-update.entity.js";
 import { TripEntity } from "./entities/trip.entity.js";
@@ -37,21 +44,35 @@ import { DropTripBikeTypeAndDropPolicy1739100000000 } from "./migrations/1739100
 import { AddTelegramTripImport1739200000000 } from "./migrations/1739200000000-AddTelegramTripImport.js";
 import { AddImportedTripOrganizers1739300000000 } from "./migrations/1739300000000-AddImportedTripOrganizers.js";
 import { AddUniqueTripSourceUrl1739400000000 } from "./migrations/1739400000000-AddUniqueTripSourceUrl.js";
+import { AddOrganizerAccessFoundation1739500000000 } from "./migrations/1739500000000-AddOrganizerAccessFoundation.js";
+import { BackfillOrganizerOwnerMemberships1739600000000 } from "./migrations/1739600000000-BackfillOrganizerOwnerMemberships.js";
+import { AddClubOperations1739700000000 } from "./migrations/1739700000000-AddClubOperations.js";
+import { LinkTripLeaderInvitations1739800000000 } from "./migrations/1739800000000-LinkTripLeaderInvitations.js";
+import { BackfillOrganizerTripAttribution1739900000000 } from "./migrations/1739900000000-BackfillOrganizerTripAttribution.js";
+import { AddImportedSourceRevisions1740000000000 } from "./migrations/1740000000000-AddImportedSourceRevisions.js";
+import { AddOrganizerMergeTarget1740100000000 } from "./migrations/1740100000000-AddOrganizerMergeTarget.js";
 
 export const appDataSource = new DataSource({
   type: "postgres",
   url: process.env.DATABASE_URL ?? "postgres://biketrips:biketrips@localhost:5432/biketrips",
   entities: [
+    AuditEventEntity,
     CityEntity,
     EmailAuthCodeEntity,
     ImportedPostEntity,
     ImportSourceEntity,
     NotificationJobEntity,
+    OrganizerAliasEntity,
+    OrganizerClaimRequestEntity,
+    OrganizerExternalIdentityEntity,
+    OrganizerInvitationEntity,
+    OrganizerMembershipEntity,
     OrganizerEntity,
     RouteFileEntity,
     TelegramAccountEntity,
     TelegramLoginNonceEntity,
     TripEntity,
+    TripLeaderEntity,
     TripParticipantEntity,
     TripUpdateEntity,
     UserEntity,
@@ -79,6 +100,13 @@ export const appDataSource = new DataSource({
     AddTelegramTripImport1739200000000,
     AddImportedTripOrganizers1739300000000,
     AddUniqueTripSourceUrl1739400000000,
+    AddOrganizerAccessFoundation1739500000000,
+    BackfillOrganizerOwnerMemberships1739600000000,
+    AddClubOperations1739700000000,
+    LinkTripLeaderInvitations1739800000000,
+    BackfillOrganizerTripAttribution1739900000000,
+    AddImportedSourceRevisions1740000000000,
+    AddOrganizerMergeTarget1740100000000,
   ],
   synchronize: false,
 });

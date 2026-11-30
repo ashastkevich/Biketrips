@@ -1,3 +1,4 @@
+import type { ImportSourceAttributionMode } from "@biketrips/domain";
 import {
   Column,
   CreateDateColumn,
@@ -25,6 +26,9 @@ export class ImportSourceEntity {
   @Column({ type: "text", unique: true })
   handle!: string;
 
+  @Column({ name: "external_id", type: "text", nullable: true })
+  externalId!: string | null;
+
   @Column({ type: "text" })
   title!: string;
 
@@ -34,6 +38,16 @@ export class ImportSourceEntity {
 
   @Column({ name: "organizer_id", type: "uuid" })
   organizerId!: string;
+
+  @Column({ name: "attribution_mode", type: "text", default: "mixed" })
+  attributionMode!: ImportSourceAttributionMode;
+
+  @ManyToOne(() => OrganizerEntity, { nullable: true, onDelete: "SET NULL" })
+  @JoinColumn({ name: "default_organizer_id" })
+  defaultOrganizer!: Relation<OrganizerEntity | null>;
+
+  @Column({ name: "default_organizer_id", type: "uuid", nullable: true })
+  defaultOrganizerId!: string | null;
 
   @ManyToOne(() => CityEntity, { nullable: false })
   @JoinColumn({ name: "city_id" })

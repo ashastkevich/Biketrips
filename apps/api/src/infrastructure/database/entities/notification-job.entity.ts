@@ -14,7 +14,23 @@ export type NotificationJobType =
   | "import_summary"
   | "trip_approved"
   | "trip_changes_requested"
-  | "trip_rejected";
+  | "trip_rejected"
+  | "membership_invited"
+  | "membership_accepted"
+  | "membership_revoked"
+  | "ownership_transfer_requested"
+  | "ownership_transferred"
+  | "trip_leader_invited"
+  | "trip_leader_accepted"
+  | "trip_leader_revoked"
+  | "claim_submitted"
+  | "claim_approved"
+  | "claim_rejected"
+  | "reverification_required"
+  | "trip_taken_over"
+  | "attribution_reviewed"
+  | "source_revision_applied"
+  | "source_revision_dismissed";
 
 @Entity("notification_jobs")
 export class NotificationJobEntity {

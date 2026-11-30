@@ -13,6 +13,8 @@ import {
 import type {
   DifficultyLevel,
   RegistrationMode,
+  SourceSyncMode,
+  TripManagementMode,
   TripModerationStatus,
   TripSource,
   UnpavedSurfaceDetail,
@@ -20,10 +22,14 @@ import type {
 } from "@biketrips/domain";
 
 import { CityEntity } from "./city.entity.js";
+import { ImportedPostEntity } from "./imported-post.entity.js";
+import { ImportSourceEntity } from "./import-source.entity.js";
 import { OrganizerEntity } from "./organizer.entity.js";
 import { RouteFileEntity } from "./route-file.entity.js";
 import { TripParticipantEntity } from "./trip-participant.entity.js";
+import { TripLeaderEntity } from "./trip-leader.entity.js";
 import { TripUpdateEntity } from "./trip-update.entity.js";
+import { UserEntity } from "./user.entity.js";
 import { WaitlistEntryEntity } from "./waitlist-entry.entity.js";
 
 @Entity("trips")
@@ -126,12 +132,12 @@ export class TripEntity {
   @Column({ name: "public_slug", type: "text" })
   publicSlug!: string;
 
-  @ManyToOne(() => OrganizerEntity, (organizer) => organizer.trips, { nullable: false })
+  @ManyToOne(() => OrganizerEntity, (organizer) => organizer.trips, { nullable: true })
   @JoinColumn({ name: "organizer_id" })
-  organizer!: Relation<OrganizerEntity>;
+  organizer!: Relation<OrganizerEntity | null>;
 
-  @Column({ name: "organizer_id", type: "uuid" })
-  organizerId!: string;
+  @Column({ name: "organizer_id", type: "uuid", nullable: true })
+  organizerId!: string | null;
 
   // Imported trips stay owned by the source channel above; this is who the post says
   // leads the ride. Riders see it, but only admins edit imported trips.
@@ -142,12 +148,38 @@ export class TripEntity {
   @Column({ name: "imported_organizer_id", type: "uuid", nullable: true })
   importedOrganizerId!: string | null;
 
+  @ManyToOne(() => UserEntity, { nullable: true })
+  @JoinColumn({ name: "created_by_user_id" })
+  createdBy?: Relation<UserEntity | null>;
+
+  @Column({ name: "created_by_user_id", type: "uuid", nullable: true })
+  createdByUserId?: string | null;
+
+  @ManyToOne(() => ImportSourceEntity, { nullable: true })
+  @JoinColumn({ name: "import_source_id" })
+  importSource?: Relation<ImportSourceEntity | null>;
+
+  @Column({ name: "import_source_id", type: "uuid", nullable: true })
+  importSourceId?: string | null;
+
+  @Column({ name: "management_mode", type: "text", nullable: true })
+  managementMode?: TripManagementMode | null;
+
+  @Column({ name: "source_sync_mode", type: "text", nullable: true })
+  sourceSyncMode?: SourceSyncMode | null;
+
+  @OneToMany(() => ImportedPostEntity, (post) => post.trip)
+  importedPosts?: ImportedPostEntity[];
+
   @ManyToOne(() => CityEntity, (city) => city.trips, { nullable: false })
   @JoinColumn({ name: "city_id" })
   city!: Relation<CityEntity>;
 
   @Column({ name: "city_id", type: "uuid" })
   cityId!: string;
+
+  @OneToMany(() => TripLeaderEntity, (leader) => leader.trip)
+  leaders!: TripLeaderEntity[];
 
   @OneToMany(() => TripParticipantEntity, (participant) => participant.trip)
   participants!: TripParticipantEntity[];
