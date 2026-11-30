@@ -1,0 +1,125 @@
+/* global console, process, URL */
+
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import pg from "pg";
+
+const connectionString =
+  process.env.DATABASE_URL ?? "postgres://biketrips:biketrips@localhost:5432/biketrips";
+const databaseUrl = new URL(connectionString);
+const localHosts = new Set(["localhost", "127.0.0.1", "::1"]);
+
+if (!localHosts.has(databaseUrl.hostname) && process.env.ALLOW_NONLOCAL_PREFLIGHT !== "true") {
+  throw new Error("Refusing a non-local preflight without ALLOW_NONLOCAL_PREFLIGHT=true");
+}
+
+const client = new pg.Client({ connectionString });
+const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
+const workspaceRoot = path.resolve(scriptDirectory, "../../..");
+
+async function rows(sql) {
+  const result = await client.query(sql);
+  return result.rows;
+}
+
+async function count(sql) {
+  const result = await client.query(sql);
+  return result.rows[0].count;
+}
+
+await client.connect();
+
+try {
+  await client.query("BEGIN READ ONLY");
+
+  const report = {
+    generatedAt: new Date().toISOString(),
+    organizers: await rows(`
+      SELECT kind, is_claimed, count(*)::int AS count
+      FROM organizers
+      GROUP BY kind, is_claimed
+      ORDER BY kind, is_claimed
+    `),
+    duplicateTelegramUsernameGroups: await count(`
+      SELECT count(*)::int AS count FROM (
+        SELECT lower(telegram_username)
+        FROM organizers
+        WHERE telegram_username IS NOT NULL
+        GROUP BY lower(telegram_username)
+        HAVING count(*) > 1
+      ) duplicates
+    `),
+    importedTripsByAttribution: await rows(`
+      SELECT
+        source,
+        imported_organizer_id IS NOT NULL AS has_imported_organizer,
+        count(*)::int AS count
+      FROM trips
+      WHERE source <> 'native'
+      GROUP BY source, imported_organizer_id IS NOT NULL
+      ORDER BY source, has_imported_organizer
+    `),
+    importedTripsWithoutImportedPostSource: await count(`
+      SELECT count(*)::int AS count
+      FROM trips trip
+      WHERE trip.source <> 'native'
+        AND NOT EXISTS (
+          SELECT 1
+          FROM imported_posts post
+          WHERE post.trip_id = trip.id AND post.source_id IS NOT NULL
+        )
+    `),
+    placeholderUsersWithUnexpectedDependencies: await count(`
+      SELECT count(*)::int AS count
+      FROM users rider
+      WHERE EXISTS (
+        SELECT 1 FROM organizers organizer
+        WHERE organizer.user_id = rider.id AND organizer.is_claimed = false
+      )
+      AND (
+        EXISTS (SELECT 1 FROM trip_participants item WHERE item.user_id = rider.id)
+        OR EXISTS (SELECT 1 FROM waitlist_entries item WHERE item.user_id = rider.id)
+        OR EXISTS (SELECT 1 FROM telegram_accounts item WHERE item.user_id = rider.id)
+      )
+    `),
+    channelOrganizersUsedAsImportedOrganizer: await count(`
+      SELECT count(*)::int AS count
+      FROM trips trip
+      JOIN organizers organizer ON organizer.id = trip.imported_organizer_id
+      WHERE organizer.kind = 'channel'
+    `),
+    duplicateClubNameGroups: await count(`
+      SELECT count(*)::int AS count FROM (
+        SELECT lower(trim(display_name))
+        FROM organizers
+        WHERE kind = 'club'
+        GROUP BY lower(trim(display_name))
+        HAVING count(*) > 1
+      ) duplicates
+    `),
+    nativeTripsWithoutExistingCreator: await count(`
+      SELECT count(*)::int AS count
+      FROM trips trip
+      LEFT JOIN organizers organizer ON organizer.id = trip.organizer_id
+      LEFT JOIN users rider ON rider.id = organizer.user_id
+      WHERE trip.source = 'native' AND rider.id IS NULL
+    `),
+  };
+
+  await client.query("ROLLBACK");
+
+  const outputDirectory = path.join(workspaceRoot, "storage");
+  await mkdir(outputDirectory, { recursive: true });
+  const outputPath = path.join(
+    outputDirectory,
+    `organizer-access-preflight-${report.generatedAt.replaceAll(":", "-")}.json`
+  );
+  await writeFile(outputPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+
+  console.log(JSON.stringify(report, null, 2));
+  console.log(`Preflight report: ${outputPath}`);
+} finally {
+  await client.end();
+}

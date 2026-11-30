@@ -1,0 +1,13 @@
+{
+  "extends": "@biketrips/config/tsconfig/node",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM"],
+    "noEmit": true
+  },
+  "files": [
+    "playwright.config.ts",
+    "e2e/auth-smoke.e2e.ts",
+    "e2e/fixtures.ts",
+    "e2e/organizer-roles.e2e.ts"
+  ]
+}

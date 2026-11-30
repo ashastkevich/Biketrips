@@ -6,6 +6,7 @@ export default defineConfig({
       "**/node_modules/**",
       // Worktrees of parallel agent sessions hold full copies of the repository.
       "**/.claude/**",
+      "**/.worktrees/**",
       "**/.next/**",
       "**/dist/**",
       "**/coverage/**",

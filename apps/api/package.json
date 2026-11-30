@@ -10,6 +10,7 @@
     "migration:run": "tsx src/infrastructure/database/run-migrations.ts",
     "migration:revert": "tsx src/infrastructure/database/revert-migration.ts",
     "import:telegram-prototype": "tsx src/modules/trip-imports/telegram-import-prototype.ts",
+    "shadow:organizer-resolution": "tsx src/scripts/shadow-organizer-resolution.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
