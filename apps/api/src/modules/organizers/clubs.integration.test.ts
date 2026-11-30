@@ -176,6 +176,36 @@ describeDatabase("ClubsService PostgreSQL integration", () => {
       .rejects.toMatchObject({ status: 403 });
   });
 
+  it("stops invitations issued by a revoked member", async () => {
+    const owner = await createUser("Revoke owner");
+    const admin = await createUser("Revoke admin");
+    const candidate = await createUser("Revoke candidate");
+    const club = await service.createClub(actor(owner.id), { displayName: "Revoke club" });
+    const adminInvite = await service.createInvitation(club.organizer.id, actor(owner.id), {
+      role: "admin",
+      userId: admin.id,
+    });
+    await service.acceptInvitation(adminInvite.token, actor(admin.id));
+    const pending = await service.createInvitation(club.organizer.id, actor(admin.id), {
+      role: "trip_organizer",
+      userId: candidate.id,
+    });
+    const members = await service.listMembers(club.organizer.id, actor(owner.id));
+    const adminMembership = members.find((member) => member.user.id === admin.id)!;
+    await service.revokeMembership(club.organizer.id, adminMembership.id, actor(owner.id), false);
+
+    await expect(service.acceptInvitation(pending.token, actor(candidate.id)))
+      .rejects.toMatchObject({ status: 410 });
+
+    // Even an invitation that stayed pending must not outlive the inviter's own access.
+    await dataSource.getRepository(OrganizerInvitationEntity).update({ id: pending.id }, { status: "pending" });
+    await expect(service.acceptInvitation(pending.token, actor(candidate.id)))
+      .rejects.toMatchObject({ status: 410 });
+    expect(await dataSource.getRepository(OrganizerMembershipEntity).findOne({
+      where: { organizerId: club.organizer.id, userId: candidate.id, status: "active" },
+    })).toBeNull();
+  });
+
   it("scopes the audit journal and removes sensitive legacy metadata", async () => {
     const owner = await createUser("Audit owner");
     const admin = await createUser("Audit admin");

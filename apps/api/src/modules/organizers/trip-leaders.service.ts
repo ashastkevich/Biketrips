@@ -233,6 +233,12 @@ export class TripLeadersService {
         { tripLeaderId: leader.id, status: "pending" },
         { isPrimary: leader.isPrimary, isPublic: leader.isPublic, canManage: leader.canManage },
       );
+      // Changing canManage grants or removes management of the trip: it belongs in the journal.
+      await this.audit(manager, actor.id, trip, "trip_leader.updated", leader.id, {
+        canManage: leader.canManage,
+        isPrimary: leader.isPrimary,
+        isPublic: leader.isPublic,
+      });
       return this.serializeLeader(leader);
     });
   }
@@ -448,7 +454,7 @@ export class TripLeadersService {
     manager: EntityManager,
     actorUserId: string,
     trip: TripEntity,
-    action: "trip_leader.invited" | "trip_leader.accepted" | "trip_leader.revoked",
+    action: "trip_leader.invited" | "trip_leader.accepted" | "trip_leader.revoked" | "trip_leader.updated",
     targetId: string,
     metadata: Record<string, unknown> = {},
   ): Promise<void> {

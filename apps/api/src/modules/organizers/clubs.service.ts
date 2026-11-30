@@ -51,6 +51,7 @@ const operationalAuditActions = new Set([
   "trip.taken_over",
   "trip_leader.invited",
   "trip_leader.accepted",
+  "trip_leader.updated",
   "trip_leader.revoked",
 ]);
 
@@ -338,6 +339,13 @@ export class ClubsService {
       if (invitation.kind === "ownership_transfer") {
         await this.acceptOwnershipTransfer(manager, invitation, club, actor.id);
       } else {
+        // The inviter may have been revoked since the invitation was issued.
+        const inviter = await manager.findOne(OrganizerMembershipEntity, {
+          where: { organizerId: club.id, userId: invitation.invitedByUserId, status: "active" },
+        });
+        if (!inviter || !canInviteClubRole(inviter.role, invitation.role as "admin" | "trip_organizer")) {
+          throw new GoneException("Пригласивший больше не управляет клубом");
+        }
         const active = await manager.findOne(OrganizerMembershipEntity, {
           where: { organizerId: club.id, userId: actor.id, status: "active" },
           lock: { mode: "pessimistic_write" },
@@ -491,9 +499,19 @@ export class ClubsService {
           .whereInIds(futureLeaderships.map((leader) => leader.id))
           .execute();
       }
+      // Invitations the revoked member issued must not outlive their own access.
+      const revokedInvitations = await manager.createQueryBuilder()
+        .update(OrganizerInvitationEntity)
+        .set({ status: "revoked", revokedAt: now, revokedByUserId: actor.id })
+        .where(
+          "organizer_id = :organizerId AND invited_by_user_id = :targetUserId AND status = 'pending'",
+          { organizerId, targetUserId: target.userId },
+        )
+        .execute();
       await this.audit(manager, actor.id, organizerId, "membership.revoked", "membership", target.id, {
         role: target.role,
         revokedFutureLeaderships: futureLeaderships.length,
+        revokedInvitations: revokedInvitations.affected ?? 0,
       });
       return { id: target.id, status: target.status, revokedAt: now.toISOString(), targetUserId: target.userId, organizerName: club.displayName };
     });

@@ -185,6 +185,15 @@ describeDatabase("TripLeadersService PostgreSQL integration", () => {
     await leaders.revoke(ride.id, secondLeader.id, actor(owner.id));
     expect((await access.getTripAccess(ride, actor(second.id))).canManageParticipants).toBe(false);
     expect(await leaders.listMine(actor(second.id))).toEqual([]);
+
+    // Granting and removing management of a trip must be visible in the journal.
+    const updateEvents = await dataSource.getRepository(AuditEventEntity).find({
+      where: { tripId: ride.id, action: "trip_leader.updated", targetId: secondLeader.id },
+      order: { createdAt: "ASC" },
+    });
+    expect(updateEvents).toHaveLength(2);
+    expect(updateEvents.map((event) => event.metadata.canManage)).toEqual([false, true]);
+    expect(updateEvents.every((event) => event.actorUserId === owner.id)).toBe(true);
   });
 
   it("revokes a pending invitation and its exact assignment", async () => {

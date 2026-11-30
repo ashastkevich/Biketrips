@@ -41,6 +41,7 @@ const auditLabels: Record<string, string> = {
   "trip.taken_over": "Поездка взята под управление",
   "trip_leader.invited": "Ведущий приглашён",
   "trip_leader.accepted": "Приглашение ведущего принято",
+  "trip_leader.updated": "Права ведущего изменены",
   "trip_leader.revoked": "Назначение ведущего отозвано",
   "claim.requested": "Создана заявка на профиль",
   "claim.approved": "Заявка на профиль подтверждена",

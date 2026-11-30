@@ -33,6 +33,7 @@ const allowedMetadataKeys = new Set([
   "provider",
   "requiresManualReview",
   "revokedFutureLeaderships",
+  "revokedInvitations",
   "role",
   "sourceSyncMode",
   "targetKind",
