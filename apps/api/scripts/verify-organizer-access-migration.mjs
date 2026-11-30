@@ -115,7 +115,8 @@ try {
   const mergeColumn = await rows(`SELECT column_name FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'organizers' AND column_name = 'merged_into_organizer_id'`);
   assert.equal(mergeColumn.length, 1);
-  runMigration("migration:revert");
+  // Revert by name: a single migration:revert would undo whichever migration is newest.
+  await revertThrough("AddOrganizerMergeTarget");
   const revertedMergeColumn = await rows(`SELECT column_name FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'organizers' AND column_name = 'merged_into_organizer_id'`);
   assert.equal(revertedMergeColumn.length, 0);
