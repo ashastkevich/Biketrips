@@ -10,13 +10,20 @@ A5 использует expand/backfill/switch. Legacy `organizers.user_id`, `is
 
 ```bash
 npm run preflight:organizer-access
+# снимок «до» сохраняется в storage/organizer-access-preflight-<время>.json
 npm run migration:run -w @biketrips/api
-npm run reconcile:organizer-access
+ORGANIZER_ACCESS_BASELINE=storage/organizer-access-preflight-<время>.json npm run reconcile:organizer-access
 npm run test:migration:organizer-access
 TEST_DATABASE_ADMIN_URL='postgres://biketrips:biketrips@localhost:5432/biketrips' npx vitest run apps/api/src/infrastructure/database/organizer-backfill.integration.test.ts
 ```
 
-Preflight и reconciliation пишут JSON в `storage/`. Оба выполняются в read-only transaction. Reconciliation возвращает ненулевой код при блокерах; записи `review` не считаются ошибкой переноса, но требуют последующей ручной атрибуции.
+Preflight и reconciliation пишут JSON в `storage/`. Оба выполняются в read-only transaction.
+
+Preflight — гейт, а не только отчёт: он возвращает ненулевой код и перечисляет ID по блокерам. Блокеры: профили с одинаковым Telegram-handle без учёта регистра, native-поездка без существующего пользователя-создателя, placeholder-пользователь с участниками или Telegram-аккаунтом. Их нужно разобрать до миграции, а не после.
+
+Reconciliation сравнивает себя со снимком preflight, переданным в `ORGANIZER_ACCESS_BASELINE`: контрольная сумма идентификаторов, слагов и source URL, а также счётчики поездок, участников, листа ожидания, файлов маршрутов и импортированных постов. Уменьшение любого счётчика или изменение суммы — блокер. Без baseline отчёт помечает `baseline_not_compared` со severity `review`: сохранность в этом прогоне не проверялась.
+
+Reconciliation возвращает ненулевой код при блокерах; записи `review` не считаются ошибкой переноса, но требуют последующей ручной атрибуции. Неоднозначный источник поездки (несколько разных источников или ни одного) — `review`; единственный известный источник, не попавший в поездку, — блокер.
 
 ## A6: новый импорт и takeover
 
@@ -38,9 +45,10 @@ Admin подтверждает атрибуцию через `POST /admin/import
 - Все `blocker` расхождения разрешены по ID, а не только по aggregate count.
 - Повторный backfill не меняет количество leaders, aliases и identities и не снимает уже выполненные takeover.
 - `rollbackCompatibility.appRollbackSafe` прочитан; если он `false`, зафиксировано, какая сборка считается допустимой целью отката.
-- `publicTripIdentityChecksum` совпадает с контрольным снимком тех же исходных данных.
+- `publicTripIdentityChecksum` и счётчики сохранности сравнены с baseline через `ORGANIZER_ACCESS_BASELINE`, а не прочитаны глазами.
 - Проверены карточки native person, imported person, club + leader, channel, unknown.
-- Сохранены slug, source URL, participants и файлы.
+- Сохранены slug, source URL, participants и файлы — подтверждено сравнением счётчиков, а не выборкой.
+- Коллизии Telegram-handle без учёта регистра разобраны: preflight проходит без блокеров, а неоднозначные посты ушли в `needs_review`.
 - На production-like копии измерены длительность и locks; backup restore выполнен отдельно.
 
 ## Rollback до contract
