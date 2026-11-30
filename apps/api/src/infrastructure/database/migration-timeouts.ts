@@ -1,4 +1,4 @@
-import { DataSource, type PostgresConnectionOptions } from "typeorm";
+import { DataSource } from "typeorm";
 
 import { appDataSource } from "./data-source.js";
 
@@ -22,7 +22,7 @@ function readTimeout(name: string, fallback: string): string {
 export function createMigrationDataSource(): DataSource {
   const lockTimeout = readTimeout("MIGRATION_LOCK_TIMEOUT", "5s");
   const statementTimeout = readTimeout("MIGRATION_STATEMENT_TIMEOUT", "5min");
-  const options = appDataSource.options as PostgresConnectionOptions;
+  const options = appDataSource.options as typeof appDataSource.options & { extra?: Record<string, unknown> };
   return new DataSource({
     ...options,
     extra: {
