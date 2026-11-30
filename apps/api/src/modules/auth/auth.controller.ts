@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Inject, Post, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Headers, Inject, NotFoundException, Post, Req, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { IsBoolean, IsEmail, IsIn, IsOptional, IsString, Matches } from "class-validator";
 import { userRoles } from "@biketrips/domain";
@@ -68,6 +68,15 @@ class DevLoginDto {
   phone?: string;
 }
 
+/**
+ * `dev-login` signs a token for any user id and role, including `admin`. Production nginx
+ * proxies the API under `/backend/`, so the route must fail closed unless the environment
+ * is explicitly a local one. An unset or unknown NODE_ENV is treated as deployed.
+ */
+function isDevLoginEnabled(): boolean {
+  return process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
+}
+
 // Messages are shown to the visitor as is, so they are in Russian.
 const invalidEmailMessage = "Укажите корректный адрес электронной почты";
 
@@ -135,6 +144,9 @@ export class AuthController {
 
   @Post("dev-login")
   async devLogin(@Body() dto: DevLoginDto) {
+    if (!isDevLoginEnabled()) {
+      throw new NotFoundException("Not found");
+    }
     return this.authService.issueToken({
       sub: dto.userId,
       name: dto.name ?? "Local user",

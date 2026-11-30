@@ -139,6 +139,24 @@ describe("AuthController", () => {
     });
   });
 
+  it("refuses to mint development tokens outside a local environment", async () => {
+    const original = process.env.NODE_ENV;
+    const authService = createAuthServiceMock();
+    const controller = new AuthController(authService);
+    try {
+      for (const environment of ["production", "staging", undefined]) {
+        if (environment === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = environment;
+        await expect(controller.devLogin({ userId: "admin-1", role: "admin" }))
+          .rejects.toMatchObject({ status: 404 });
+      }
+    } finally {
+      if (original === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = original;
+    }
+    expect(authService.issueToken).not.toHaveBeenCalled();
+  });
+
   it("issues a development token with explicit profile fields", async () => {
     const authService = createAuthServiceMock();
     authService.issueToken.mockReturnValue({
