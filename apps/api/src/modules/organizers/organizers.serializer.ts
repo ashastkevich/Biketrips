@@ -20,13 +20,13 @@ export function serializeOrganizerProfile(
 ): OrganizerProfile {
   return {
     id: organizer.id,
-    userId: organizer.userId,
+    kind: organizer.kind,
     displayName:
       organizer.kind === "person"
         ? (organizer.user?.name ?? organizer.displayName)
         : organizer.displayName,
-    avatarUrl: organizer.kind === "person" ? (organizer.user?.avatarUrl ?? null) : null,
-    city: organizer.kind === "person" ? (organizer.user?.city?.name ?? null) : null,
+    avatarUrl: organizer.kind === "person" ? (organizer.user?.avatarUrl ?? null) : (organizer.avatarUrl ?? null),
+    city: organizer.kind === "person" ? (organizer.user?.city?.name ?? null) : (organizer.city?.name ?? null),
     bio: organizer.bio,
     isVerified: organizer.isVerified,
     isClaimable: !organizer.isClaimed && organizer.telegramUsername !== null,

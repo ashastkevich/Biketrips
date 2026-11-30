@@ -15,8 +15,8 @@ describe("serializeOrganizerProfile", () => {
 
     expect(profile).toEqual({
       id: "organizer-1",
-      userId: "user-1",
       displayName: "Алексей",
+      kind: "person",
       avatarUrl: "https://t.me/i/userpic/320/alex.jpg",
       city: "Москва",
       bio: "Гравийные маршруты по выходным",

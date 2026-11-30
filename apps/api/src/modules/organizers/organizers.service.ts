@@ -18,7 +18,14 @@ export class OrganizersService {
   ) {}
 
   async get(id: string): Promise<OrganizerEntity> {
-    return this.findOrFail({ id });
+    let organizer = await this.findOrFail({ id });
+    const visited = new Set<string>();
+    while (organizer.mergedIntoOrganizerId) {
+      if (visited.has(organizer.id)) throw new NotFoundException("Organizer merge chain is invalid");
+      visited.add(organizer.id);
+      organizer = await this.findOrFail({ id: organizer.mergedIntoOrganizerId });
+    }
+    return organizer;
   }
 
   async getByUserId(userId: string): Promise<OrganizerEntity> {
@@ -66,7 +73,7 @@ export class OrganizersService {
   private async findOrFail(where: FindOptionsWhere<OrganizerEntity>): Promise<OrganizerEntity> {
     const organizer = await this.organizersRepository.findOne({
       where,
-      relations: { user: { city: true } },
+      relations: { user: { city: true }, city: true },
     });
 
     if (!organizer) {
