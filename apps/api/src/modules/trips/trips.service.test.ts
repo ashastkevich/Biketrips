@@ -12,7 +12,8 @@ import type { TripEntity } from "../../infrastructure/database/entities/trip.ent
 import type { TripUpdateEntity } from "../../infrastructure/database/entities/trip-update.entity.js";
 import type { UserEntity } from "../../infrastructure/database/entities/user.entity.js";
 import type { CreateTripDto } from "./dto/trip.dto.js";
-import { TripsService, type ImportedTripFields } from "./trips.service.js";
+import type { TripAccess } from "../organizers/organizer-access.service.js";
+import { TripsService, type ImportedTripFields, type TripActor } from "./trips.service.js";
 
 const tripId = "11111111-1111-4111-8111-111111111111";
 const actorId = "22222222-2222-4222-8222-222222222222";
@@ -21,6 +22,22 @@ const organizerId = "44444444-4444-4444-8444-444444444444";
 const futureStart = "2099-08-16T08:00:00.000Z";
 const routeFilesDirectory = path.join(process.cwd(), "storage", "route-files");
 const coverImagesDirectory = path.join(process.cwd(), "storage", "cover-images");
+
+function createLegacyAccess(trip: TripEntity, actor: TripActor | null): TripAccess {
+  const canManage = Boolean(
+    actor && (actor.role === "admin" || trip.organizer?.userId === actor.id),
+  );
+  return {
+    isPlatformAdmin: actor?.role === "admin",
+    membershipRole: canManage && actor?.role !== "admin" ? "owner" : null,
+    isTripLeader: false,
+    canViewPrivate: canManage,
+    canEditTrip: canManage,
+    canManageParticipants: canManage,
+    canManageLeaders: canManage,
+    canExportParticipants: canManage,
+  };
+}
 
 describe("TripsService", () => {
   afterEach(async () => {
@@ -57,7 +74,7 @@ describe("TripsService", () => {
     const context = createTripsService({ trips: [trip] });
     context.queryBuilder.getRawMany.mockResolvedValue([{ id: tripId }]);
 
-    const result = await context.service.listFeed({ city: "moscow" });
+    const result = await context.service.listFeed({ city: "moscow" }, null);
 
     expect(context.queryBuilder.andWhere).toHaveBeenCalledWith("city.slug = :city", {
       city: "moscow",
@@ -67,13 +84,13 @@ describe("TripsService", () => {
         relations: expect.objectContaining({ participants: { user: { telegramAccounts: true } } }),
       }),
     );
-    expect(result).toEqual([trip]);
+    expect(result).toEqual([{ trip, access: createLegacyAccess(trip, null) }]);
   });
 
   it("skips loading trip cards when the feed is empty", async () => {
     const context = createTripsService();
 
-    await expect(context.service.listFeed({})).resolves.toEqual([]);
+    await expect(context.service.listFeed({}, null)).resolves.toEqual([]);
     expect(context.tripsRepository.find).not.toHaveBeenCalled();
   });
 
@@ -161,6 +178,30 @@ describe("TripsService", () => {
         displayName: "Alex",
       },
     ]);
+    expect(context.organizerAccessService.ensureOwnerMembership).toHaveBeenCalledWith(
+      organizerId,
+      actorId,
+    );
+  });
+
+  it("creates a club trip for the selected organizer and records its creator", async () => {
+    const club = createOrganizer({ kind: "club" });
+    const context = createTripsService({ organizers: [club] });
+
+    const trip = await context.service.create(
+      createTripDto({ organizerId: club.id }),
+      createActor(),
+    );
+
+    expect(trip).toMatchObject({
+      organizerId: club.id,
+      createdByUserId: actorId,
+      managementMode: "organizer",
+    });
+    expect(context.organizerAccessService.assertCanCreateTrip).toHaveBeenCalledWith(
+      expect.objectContaining({ id: actorId }),
+      club,
+    );
   });
 
   it("rejects creation when surface composition is invalid", async () => {
@@ -331,18 +372,36 @@ describe("TripsService", () => {
     expect(context.notifications.enqueueTripKeyChanges).not.toHaveBeenCalled();
   });
 
-  it("does not allow administrators to edit trips owned by another organizer", async () => {
+  it("keeps a saved trip update successful when notification enqueueing fails", async () => {
+    const context = createTripsService({
+      trips: [createTrip()],
+      organizers: [createOrganizer()],
+      users: [createUser()],
+    });
+    context.notifications.enqueueTripKeyChanges.mockRejectedValue(new Error("Queue unavailable"));
+
+    const trip = await context.service.update(
+      tripId,
+      { maxParticipants: 20 },
+      { id: actorId, role: "user" },
+    );
+
+    expect(trip.maxParticipants).toBe(20);
+  });
+
+  it("allows platform administrators to service trips owned by another organizer", async () => {
     const context = createTripsService({
       trips: [createTrip()],
       organizers: [createOrganizer()],
       users: [createUser()],
     });
 
-    await expect(context.service.update(
+    const trip = await context.service.update(
       tripId,
       { title: "Админская правка" },
-      { id: "admin-user", role: "admin" }
-    )).rejects.toThrow(ForbiddenException);
+      { id: "admin-user", role: "admin" },
+    );
+    expect(trip.title).toBe("Админская правка");
   });
 
   it("lets administrators fill in imported trips under review, including unknown fields", async () => {
@@ -386,6 +445,7 @@ describe("TripsService", () => {
     const context = createTripsService();
 
     const trip = await context.service.createImported(createImportedFields(), {
+      importSourceId: "source-1",
       organizerId,
       importedOrganizerId: null,
       cityId,
@@ -620,7 +680,7 @@ describe("TripsService", () => {
       {
         tripId,
         title: "Поездка отменена",
-        body: "Организатор отменил поездку.",
+        body: "Организатор отменил поездку от имени Alex.",
       },
     ]);
     expect(context.notifications.enqueueTripCancelled).toHaveBeenCalledWith(trip);
@@ -916,8 +976,14 @@ function createTripsService(
     }),
   };
   const organizersRepository = {
-    findOne: vi.fn(({ where }: { where: { userId: string } }) =>
-      Promise.resolve(organizers.find((organizer) => organizer.userId === where.userId) ?? null)
+    findOne: vi.fn(({ where }: { where: { userId?: string; id?: string } }) =>
+      Promise.resolve(
+        organizers.find(
+          (organizer) =>
+            (where.userId === undefined || organizer.userId === where.userId) &&
+            (where.id === undefined || organizer.id === where.id),
+        ) ?? null,
+      )
     ),
     create: vi.fn((organizer: Partial<TestOrganizer>) => createOrganizer(organizer)),
     save: vi.fn(async (organizer: TestOrganizer) => {
@@ -956,6 +1022,24 @@ function createTripsService(
     }),
   };
 
+  const organizerAccessService = {
+    getTripAccess: vi.fn(async (trip: TestTrip, actor: TripActor | null) =>
+      createLegacyAccess(trip, actor),
+    ),
+    getTripAccessMany: vi.fn(async (items: TestTrip[], actor: TripActor | null) =>
+      new Map(items.map((trip) => [trip.id, createLegacyAccess(trip, actor)])),
+    ),
+    assertCanManageTrip: vi.fn(async (trip: TestTrip, actor: TripActor) => {
+      const access = createLegacyAccess(trip, actor);
+      if (!access.canManageParticipants) throw new ForbiddenException();
+      return access;
+    }),
+    assertCanCreateTrip: vi.fn(async () => undefined),
+    ensureOwnerMembership: vi.fn(async () => undefined),
+    listActiveMemberships: vi.fn(async () => []),
+    listManagingLeaderTripIds: vi.fn(async () => []),
+  };
+
   return {
     service: new TripsService(
       tripsRepository as never,
@@ -964,7 +1048,8 @@ function createTripsService(
       usersRepository as never,
       citiesRepository as never,
       routeFilesRepository as never,
-      notifications as never
+      notifications as never,
+      organizerAccessService as never,
     ),
     trips,
     tripUpdates,
@@ -975,6 +1060,7 @@ function createTripsService(
     queryBuilder,
     tripsRepository,
     notifications,
+    organizerAccessService,
   };
 }
 
@@ -1040,7 +1126,7 @@ function createTripDto(input: Partial<CreateTripDto> = {}): CreateTripDto {
     rules: "Безопасно едем группой",
     maxParticipants: 10,
     registrationMode: "automatic",
-    organizerId,
+    organizerId: undefined,
     cityId,
     ...input,
   };
@@ -1090,6 +1176,7 @@ function createTrip(input: Partial<TestTrip> = {}): TestTrip {
     importedOrganizerId: null,
     city: createCity(),
     cityId,
+    leaders: [],
     participants: [],
     waitlistEntries: [],
     updates: [],

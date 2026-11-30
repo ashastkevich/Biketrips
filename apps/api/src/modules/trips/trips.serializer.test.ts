@@ -120,7 +120,6 @@ describe("trip serializers", () => {
       routeGpxDownloadUrl: `/trips/${tripId}/route-file`,
       organizer: {
         id: "organizer-1",
-        userId: "organizer-user",
         displayName: "Organizer real name",
         isVerified: true,
       },
@@ -153,6 +152,20 @@ describe("trip serializers", () => {
         },
       ],
     });
+  });
+
+  it("keeps an unknown imported organizer null without substituting the source channel", () => {
+    const detail = serializeTripDetail(createTrip({
+      source: "telegram_import",
+      organizer: null,
+      organizerId: null,
+      importedOrganizer: null,
+      sourceUrl: "https://t.me/source/1",
+    }));
+
+    expect(detail.organizer).toBeNull();
+    expect(detail.organizerId).toBeNull();
+    expect(detail.sourceUrl).toBe("https://t.me/source/1");
   });
 });
 
@@ -197,6 +210,7 @@ function createTrip(input: Partial<TripEntity> = {}): TripEntity {
       trips: [],
     },
     cityId: "city-1",
+    leaders: [],
     participants: [],
     waitlistEntries: [],
     updates: [],

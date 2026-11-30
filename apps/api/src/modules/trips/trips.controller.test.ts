@@ -9,6 +9,19 @@ import type { CreateTripDto } from "./dto/trip.dto.js";
 
 const tripId = "11111111-1111-4111-8111-111111111111";
 
+function createAccess(canManage: boolean) {
+  return {
+    isPlatformAdmin: false,
+    membershipRole: canManage ? ("owner" as const) : null,
+    isTripLeader: false,
+    canViewPrivate: canManage,
+    canEditTrip: canManage,
+    canManageParticipants: canManage,
+    canManageLeaders: canManage,
+    canExportParticipants: canManage,
+  };
+}
+
 describe("TripsController", () => {
   it("lists serialized trip summaries", async () => {
     const context = createTripsController();
@@ -36,11 +49,14 @@ describe("TripsController", () => {
       pendingRevision,
       organizer: { ...createTrip().organizer, userId: "user-2" },
     };
-    context.tripsService.listMine.mockResolvedValue([organizedTrip, joinedTrip]);
+    context.tripsService.listMine.mockResolvedValue([
+      { trip: organizedTrip, access: createAccess(true) },
+      { trip: joinedTrip, access: createAccess(false) },
+    ]);
 
-    const result = await context.controller.listMine({ user: { id: "user-1" } });
+    const result = await context.controller.listMine({ user: { id: "user-1", role: "user" } });
 
-    expect(context.tripsService.listMine).toHaveBeenCalledWith("user-1");
+    expect(context.tripsService.listMine).toHaveBeenCalledWith({ id: "user-1", role: "user" });
     expect(result.map((trip) => trip.description)).toEqual([
       "Updated description",
       "A ride through forest roads",
@@ -70,7 +86,7 @@ describe("TripsController", () => {
     context.tripsService.getVisibleBySlugOrId.mockResolvedValue({
       trip,
       includePendingRevision: false,
-      canManage: false,
+      access: createAccess(false),
     });
     expect(contactsOf(await context.controller.get(tripId, { user: null }))).toEqual([
       undefined,
@@ -83,7 +99,7 @@ describe("TripsController", () => {
     context.tripsService.getVisibleBySlugOrId.mockResolvedValue({
       trip,
       includePendingRevision: false,
-      canManage: true,
+      access: createAccess(true),
     });
     expect(
       contactsOf(await context.controller.get(tripId, { user: { id: "user-1", role: "user" } })),
@@ -107,13 +123,20 @@ describe("TripsController", () => {
         }),
       ],
     };
-    context.tripsService.listFeed.mockResolvedValue([trip]);
+    context.tripsService.listFeed.mockImplementation(
+      async (_filters, actor: { id: string; role: "user" | "admin" } | null) => [
+        {
+          trip,
+          access: createAccess(actor?.role === "admin" || actor?.id === "user-1"),
+        },
+      ],
+    );
     const contactsOf = (result: Array<{ participants: Array<{ phone?: string | null }> }>) =>
       result[0]!.participants.map((participant) => participant.phone);
 
     const anonymous = await context.controller.listFeed({ city: "moscow" }, { user: null });
 
-    expect(context.tripsService.listFeed).toHaveBeenCalledWith({ city: "moscow" });
+    expect(context.tripsService.listFeed).toHaveBeenCalledWith({ city: "moscow" }, null);
     expect(anonymous[0]).toMatchObject({ id: tripId, description: "A ride through forest roads" });
     expect(contactsOf(anonymous)).toEqual([undefined, undefined]);
     expect(
@@ -129,7 +152,8 @@ describe("TripsController", () => {
 
   it("rejects participant management by someone other than the organizer", async () => {
     const context = createTripsController();
-    context.tripsService.getManagedTrip.mockRejectedValue(new ForbiddenException());
+    context.participantsService.listForTrip.mockRejectedValue(new ForbiddenException());
+    context.participantsService.updateStatus.mockRejectedValue(new ForbiddenException());
 
     await expect(
       context.controller.listParticipants(tripId, { user: { id: "user-2", role: "user" } }),
@@ -142,8 +166,16 @@ describe("TripsController", () => {
         { user: { id: "user-2", role: "user" } },
       ),
     ).rejects.toThrow(ForbiddenException);
-    expect(context.participantsService.listForTrip).not.toHaveBeenCalled();
-    expect(context.participantsService.updateStatus).not.toHaveBeenCalled();
+    expect(context.participantsService.listForTrip).toHaveBeenCalledWith(tripId, {
+      id: "user-2",
+      role: "user",
+    });
+    expect(context.participantsService.updateStatus).toHaveBeenCalledWith(
+      tripId,
+      "participant-1",
+      "cancelled",
+      { id: "user-2", role: "user" },
+    );
   });
 
   it("returns participants to the organizer with profile contacts only", async () => {
@@ -356,14 +388,15 @@ describe("TripsController", () => {
       name: "Alex",
       comment: "See you",
     });
-    expect(context.tripsService.getManagedTrip).toHaveBeenCalledWith(tripId, {
+    expect(context.participantsService.listForTrip).toHaveBeenCalledWith(tripId, {
       id: "user-1",
       role: "user",
     });
     expect(context.participantsService.updateStatus).toHaveBeenCalledWith(
       tripId,
       "participant-1",
-      "confirmed"
+      "confirmed",
+      { id: "user-1", role: "user" },
     );
   });
 });
@@ -513,6 +546,7 @@ function createTrip(): TripEntity {
       trips: [],
     },
     cityId: "city-1",
+    leaders: [],
     participants: [],
     waitlistEntries: [],
     updates: [],

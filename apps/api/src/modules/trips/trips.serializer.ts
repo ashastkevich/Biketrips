@@ -1,4 +1,4 @@
-import type { TripSummary } from "@biketrips/domain";
+import type { TripSummary, TripViewerCapabilities } from "@biketrips/domain";
 
 import type { OrganizerEntity } from "../../infrastructure/database/entities/organizer.entity.js";
 import type { TripEntity } from "../../infrastructure/database/entities/trip.entity.js";
@@ -93,7 +93,6 @@ export function serializeTripSummary(
 function serializeTripOrganizer(organizer: OrganizerEntity, includeTelegramUsername = false) {
   return {
     id: organizer.id,
-    userId: organizer.userId,
     // Channels and clubs are shown by their own name, not their system user.
     displayName:
       organizer.kind === "person"
@@ -106,10 +105,27 @@ function serializeTripOrganizer(organizer: OrganizerEntity, includeTelegramUsern
   };
 }
 
+function serializePublicTripLeaders(trip: TripEntity) {
+  return (trip.leaders ?? [])
+    .filter((leader) => leader.status === "active" && leader.isPublic)
+    .map((leader) => ({
+      id: leader.id,
+      personOrganizerId: leader.personOrganizerId,
+      displayName: leader.personOrganizer.user?.name ?? leader.personOrganizer.displayName,
+      avatarUrl: leader.personOrganizer.user?.avatarUrl ?? leader.personOrganizer.avatarUrl ?? null,
+      isPrimary: leader.isPrimary,
+      isPublic: true,
+      canManage: false,
+      status: "active" as const,
+      acceptedAt: leader.acceptedAt?.toISOString() ?? null,
+    }));
+}
+
 export function serializeTripDetail(
   trip: TripEntity,
   options: {
     includePendingRevision?: boolean;
+    viewerCapabilities?: TripViewerCapabilities;
     participantContacts?: ParticipantContactsAccess;
     /** Moderators check the imported organizer against the post's username. */
     includeOrganizerTelegram?: boolean;
@@ -118,6 +134,15 @@ export function serializeTripDetail(
   const routeGpxFile = trip.routeFiles?.[0] ?? null;
   const detail = {
     ...serializeTripSummary(trip, options),
+    viewerCapabilities: options.viewerCapabilities ?? {
+      canEditTrip: false,
+      canManageParticipants: false,
+      canManageLeaders: false,
+      canExportParticipants: false,
+    },
+    managementMode: trip.managementMode ?? (trip.source === "native" ? "organizer" : "platform"),
+    sourceSyncMode: trip.sourceSyncMode ?? "automatic",
+    hasSourceRevision: Boolean(trip.importedPosts?.some((post) => post.sourceRevision)),
     description: trip.description,
     startLat: trip.startLat === null ? null : Number(trip.startLat),
     startLng: trip.startLng === null ? null : Number(trip.startLng),
@@ -129,7 +154,8 @@ export function serializeTripDetail(
     routeGpxFileName: routeGpxFile ? normalizeRouteFileName(routeGpxFile.originalName) : null,
     routeGpxDownloadUrl: routeGpxFile ? `/trips/${trip.id}/route-file` : null,
     registrationMode: trip.registrationMode,
-    organizer: serializeTripOrganizer(trip.organizer),
+    organizer: trip.organizer ? serializeTripOrganizer(trip.organizer) : null,
+    leaders: serializePublicTripLeaders(trip),
     importedOrganizer: trip.importedOrganizer
       ? serializeTripOrganizer(trip.importedOrganizer, options.includeOrganizerTelegram)
       : null,

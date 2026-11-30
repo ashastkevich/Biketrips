@@ -72,4 +72,13 @@ describe("notificationText", () => {
 
     expect(message.text).toContain("ваше место в очереди: 2");
   });
+
+  it("explains organizer access events without invitation tokens or evidence", () => {
+    const message = notificationText(job("membership_revoked", {
+      organizerName: "Велоклуб", token: "secret", evidence: { chatId: "private" },
+    }), publicWebUrl);
+    expect(message.text).toContain("Велоклуб");
+    expect(JSON.stringify(message)).not.toContain("secret");
+    expect(JSON.stringify(message)).not.toContain("private");
+  });
 });

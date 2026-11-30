@@ -1,10 +1,10 @@
 import { mkdir, readdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
-import { InjectRepository } from "@nestjs/typeorm";
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
+import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import sharp from "sharp";
-import { In, Not, Repository, type FindOptionsOrder, type FindOptionsRelations, type SelectQueryBuilder } from "typeorm";
+import { DataSource, In, Not, Repository, type EntityManager, type FindOptionsOrder, type FindOptionsRelations, type SelectQueryBuilder } from "typeorm";
 import {
   slugifyTripTitle,
   type DifficultyLevel,
@@ -13,6 +13,7 @@ import {
 } from "@biketrips/domain";
 
 import { TripEntity } from "../../infrastructure/database/entities/trip.entity.js";
+import { TripLeaderEntity } from "../../infrastructure/database/entities/trip-leader.entity.js";
 import { TripUpdateEntity } from "../../infrastructure/database/entities/trip-update.entity.js";
 import { OrganizerEntity } from "../../infrastructure/database/entities/organizer.entity.js";
 import { UserEntity } from "../../infrastructure/database/entities/user.entity.js";
@@ -22,7 +23,12 @@ import {
   snapshotTripKeyFields,
   type TripKeySnapshot,
 } from "../notifications/trip-key-changes.js";
+import { AuditService } from "../audit/audit.service.js";
 import { NotificationsService } from "../notifications/notifications.service.js";
+import {
+  OrganizerAccessService,
+  type TripAccess,
+} from "../organizers/organizer-access.service.js";
 import type { CreateTripDto, TripFiltersDto, UpdateTripDto } from "./dto/trip.dto.js";
 import { normalizeRouteFileName } from "./route-file-names.js";
 
@@ -45,10 +51,12 @@ const tripDetailRelations: FindOptionsRelations<TripEntity> = {
   city: true,
   organizer: { user: true },
   importedOrganizer: { user: true },
+  leaders: { personOrganizer: { user: true } },
   participants: { user: { telegramAccounts: true } },
   waitlistEntries: { user: true },
   updates: true,
   routeFiles: true,
+  importedPosts: true,
 };
 const tripDetailRelationOrder: FindOptionsOrder<TripEntity> = {
   participants: { createdAt: "ASC" },
@@ -96,6 +104,11 @@ export interface TripActor {
   phoneVerified?: boolean;
 }
 
+export interface TripWithAccess {
+  trip: TripEntity;
+  access: TripAccess;
+}
+
 /** What the Telegram importer extracted from a post, in trip entity terms. */
 export interface ImportedTripFields {
   title: string;
@@ -118,7 +131,16 @@ export interface ImportedTripFields {
   externalRegistrationUrl: string;
 }
 
-export type ImportedTripUpdateResult = "updated" | "revision" | "unchanged" | "ignored";
+export interface ImportedTripTarget {
+  importSourceId: string;
+  organizerId: string | null;
+  importedOrganizerId: string | null;
+  cityId: string;
+  moderationComment: string | null;
+  leaders?: { personOrganizerId: string; isPrimary: boolean }[];
+}
+
+export type ImportedTripUpdateResult = "updated" | "revision" | "unchanged" | "ignored" | "locked";
 
 const importedFieldLabels: Partial<Record<keyof TripEntity, string>> = {
   title: "название",
@@ -167,7 +189,12 @@ export class TripsService {
     @InjectRepository(RouteFileEntity)
     private readonly routeFilesRepository: Repository<RouteFileEntity>,
     @Inject(NotificationsService)
-    private readonly notificationsService: NotificationsService
+    private readonly notificationsService: NotificationsService,
+    @Inject(OrganizerAccessService)
+    private readonly organizerAccessService: OrganizerAccessService,
+    @Optional()
+    @InjectDataSource()
+    private readonly dataSource?: DataSource,
   ) {}
 
   async list(filters: TripFiltersDto): Promise<TripEntity[]> {
@@ -182,8 +209,8 @@ export class TripsService {
     return this.applyPublicFeedFilters(query, filters).getMany();
   }
 
-  /** The public feed with full trip details, loaded in one pass instead of one request per trip. */
-  async listFeed(filters: TripFiltersDto): Promise<TripEntity[]> {
+  /** The public feed with full trip details and batch-computed viewer capabilities. */
+  async listFeed(filters: TripFiltersDto, actor: TripActor | null): Promise<TripWithAccess[]> {
     const query = this.tripsRepository
       .createQueryBuilder("trip")
       .select("trip.id", "id")
@@ -191,11 +218,12 @@ export class TripsService {
     const rows = await this.applyPublicFeedFilters(query, filters).getRawMany<{ id: string }>();
     if (rows.length === 0) return [];
 
-    return this.tripsRepository.find({
+    const trips = await this.tripsRepository.find({
       where: { id: In(rows.map((row) => row.id)) },
       relations: tripDetailRelations,
       order: { startAt: "ASC", ...tripDetailRelationOrder },
     });
+    return this.withAccess(trips, actor);
   }
 
   private applyPublicFeedFilters<TQuery extends SelectQueryBuilder<TripEntity>>(
@@ -236,30 +264,67 @@ export class TripsService {
     return result.affected ?? 0;
   }
 
-  /** Trips the actor organizes or has an active (not cancelled) participation in. */
-  async listMine(actorId: string): Promise<TripEntity[]> {
-    const rows = await this.tripsRepository
+  /** Trips the actor manages or has an active (not cancelled) participation in. */
+  async listMine(actor: TripActor): Promise<TripWithAccess[]> {
+    const [memberships, leaderTripIds] = await Promise.all([
+      this.organizerAccessService.listActiveMemberships(actor.id),
+      this.organizerAccessService.listManagingLeaderTripIds(actor.id),
+    ]);
+    const managerOrganizerIds = memberships
+      .filter((membership) => membership.role === "owner" || membership.role === "admin")
+      .map((membership) => membership.organizerId);
+    const tripOrganizerIds = memberships
+      .filter((membership) => membership.role === "trip_organizer")
+      .map((membership) => membership.organizerId);
+    const organizerManagedSql =
+      "(trip.managementMode = 'organizer' OR (trip.managementMode IS NULL AND trip.source = 'native'))";
+    const query = this.tripsRepository
       .createQueryBuilder("trip")
       .select("trip.id", "id")
-      .innerJoin("trip.organizer", "organizer")
-      .where("organizer.userId = :actorId", { actorId })
-      .orWhere(
+      .where(
         `EXISTS (
           SELECT 1 FROM trip_participants participant
           WHERE participant.trip_id = trip.id
             AND participant.user_id = :actorId
             AND participant.status <> 'cancelled'
         )`,
-        { actorId },
-      )
-      .getRawMany<{ id: string }>();
-    if (rows.length === 0) return [];
+        { actorId: actor.id },
+      );
 
-    return this.tripsRepository.find({
+    if (managerOrganizerIds.length > 0) {
+      query.orWhere(`trip.organizerId IN (:...managerOrganizerIds) AND ${organizerManagedSql}`, {
+        managerOrganizerIds,
+      });
+    }
+    if (tripOrganizerIds.length > 0) {
+      query.orWhere(
+        `trip.organizerId IN (:...tripOrganizerIds) AND trip.createdByUserId = :actorId AND ${organizerManagedSql}`,
+        { tripOrganizerIds },
+      );
+    }
+    if (leaderTripIds.length > 0) {
+      query.orWhere(`trip.id IN (:...leaderTripIds) AND ${organizerManagedSql}`, { leaderTripIds });
+    }
+
+    const rows = await query.getRawMany<{ id: string }>();
+    if (rows.length === 0) return [];
+    const trips = await this.tripsRepository.find({
       where: { id: In(rows.map((row) => row.id)) },
       relations: tripDetailRelations,
       order: { startAt: "ASC", ...tripDetailRelationOrder },
     });
+    return this.withAccess(trips, actor);
+  }
+
+  private async withAccess(
+    trips: TripEntity[],
+    actor: TripActor | null,
+  ): Promise<TripWithAccess[]> {
+    const accessByTrip = await this.organizerAccessService.getTripAccessMany(trips, actor);
+    return trips.map((trip) => ({
+      trip,
+      access: accessByTrip.get(trip.id)!,
+    }));
   }
 
   async listModerationQueue(): Promise<TripEntity[]> {
@@ -299,30 +364,26 @@ export class TripsService {
   async getVisibleBySlugOrId(slugOrId: string, actor: TripActor | null): Promise<{
     trip: TripEntity;
     includePendingRevision: boolean;
-    canManage: boolean;
+    access: TripAccess;
   }> {
     const trip = await this.getBySlugOrId(slugOrId);
-    const ownsTrip = actor?.id === trip.organizer.userId;
-    const isAdmin = actor?.role === "admin";
+    const access = await this.organizerAccessService.getTripAccess(trip, actor);
 
-    if (trip.status !== "published" && !ownsTrip && !isAdmin) {
+    if (trip.status !== "published" && !access.canViewPrivate) {
       throw new NotFoundException("Trip not found");
     }
 
     return {
       trip,
-      includePendingRevision: Boolean((ownsTrip || isAdmin) && trip.pendingRevision),
-      canManage: ownsTrip || isAdmin,
+      includePendingRevision: Boolean(access.canViewPrivate && trip.pendingRevision),
+      access,
     };
   }
 
-  /** Loads a trip whose participants the actor may see and manage: its organizer or an admin. */
+  /** Loads a trip whose participants the actor may see and manage. */
   async getManagedTrip(id: string, actor: TripActor): Promise<TripEntity> {
     const trip = await this.getBySlugOrId(id);
-    if (trip.organizer.userId !== actor.id && actor.role !== "admin") {
-      throw new ForbiddenException("Only the trip organizer can manage its participants");
-    }
-
+    await this.organizerAccessService.assertCanManageTrip(trip, actor);
     return trip;
   }
 
@@ -342,11 +403,18 @@ export class TripsService {
     if (!cityExists) {
       throw new BadRequestException("Unknown city");
     }
-    const organizer = await this.getOrCreateOrganizer(actor);
+    const organizer = dto.organizerId
+      ? await this.organizersRepository.findOne({ where: { id: dto.organizerId } })
+      : await this.getOrCreateOrganizer(actor);
+    if (!organizer) throw new NotFoundException("Organizer not found");
+    await this.organizerAccessService.assertCanCreateTrip(actor, organizer);
+
     const bypassesModeration = actor.role === "admin";
     const trip = this.tripsRepository.create({
       ...this.mapWritableFields(dto),
       organizerId: organizer.id,
+      createdByUserId: actor.id,
+      managementMode: "organizer",
       status: bypassesModeration ? "published" : "draft",
       moderationStatus: bypassesModeration ? "approved" : "draft",
       moderatedAt: bypassesModeration ? new Date() : null,
@@ -354,7 +422,7 @@ export class TripsService {
       publicSlug: await this.createUniqueSlug(dto.title),
     });
 
-    const savedTrip = await this.tripsRepository.save(trip);
+    const savedTrip = await this.saveTripWithAudit(trip, actor, "trip.created");
     return this.getBySlugOrId(savedTrip.id);
   }
 
@@ -381,6 +449,50 @@ export class TripsService {
     }
 
     return this.getBySlugOrId(savedTrip.id);
+  }
+
+  private async saveTripWithAudit(
+    trip: TripEntity,
+    actor: TripActor,
+    action: "trip.created" | "trip.updated" | "trip.cancelled",
+    tripUpdate?: Pick<TripUpdateEntity, "title" | "body">,
+    transactionManager?: EntityManager,
+  ): Promise<TripEntity> {
+    // Optional injection preserves the small repository fixtures used by legacy unit tests.
+    if (!this.dataSource) {
+      const savedTrip = await this.tripsRepository.save(trip);
+      if (tripUpdate) {
+        await this.tripUpdatesRepository.save(this.tripUpdatesRepository.create({
+          tripId: savedTrip.id,
+          ...tripUpdate,
+        }));
+      }
+      return savedTrip;
+    }
+
+    const save = async (manager: EntityManager) => {
+      const savedTrip = await manager.save(TripEntity, trip);
+      if (tripUpdate) {
+        await manager.save(TripUpdateEntity, manager.create(TripUpdateEntity, {
+          tripId: savedTrip.id,
+          ...tripUpdate,
+        }));
+      }
+      await AuditService.record(manager, {
+        actorUserId: actor.id,
+        organizerId: savedTrip.organizerId,
+        tripId: savedTrip.id,
+        action,
+        targetType: "trip",
+        targetId: savedTrip.id,
+        metadata: {
+          actorName: actor.name ?? "Организатор",
+          organizerKind: savedTrip.organizer?.kind ?? null,
+        },
+      });
+      return savedTrip;
+    };
+    return transactionManager ? save(transactionManager) : this.dataSource.transaction(save);
   }
 
   private async getOrCreateOrganizer(actor: {
@@ -411,7 +523,7 @@ export class TripsService {
     });
     if (existingOrganizer) return existingOrganizer;
 
-    return this.organizersRepository.save(
+    const organizer = await this.organizersRepository.save(
       this.organizersRepository.create({
         userId: user.id,
         displayName: actor.name ?? user.name,
@@ -420,6 +532,8 @@ export class TripsService {
         isVerified: false,
       }),
     );
+    await this.organizerAccessService.ensureOwnerMembership(organizer.id, user.id);
+    return organizer;
   }
 
   async update(
@@ -439,11 +553,12 @@ export class TripsService {
     actor: TripActor,
   ): Promise<{ tripId: string; before: TripKeySnapshot }> {
     const trip = await this.getBySlugOrId(id);
-    // Imported trips belong to a channel; admins fix them up while reviewing.
-    const editsImportedTrip = trip.source !== "native" && actor.role === "admin";
-    if (trip.organizer.userId !== actor.id && !editsImportedTrip) {
-      throw new ForbiddenException("Only the trip organizer can edit it");
+    const access = await this.organizerAccessService.getTripAccess(trip, actor);
+    if (!access.canEditTrip) {
+      throw new ForbiddenException("You do not have access to edit this trip");
     }
+    // Imported trips belong to a channel; admins fix them up while reviewing.
+    const editsImportedTrip = trip.source !== "native" && access.isPlatformAdmin;
     if (
       trip.startAt.getTime() <= Date.now() ||
       trip.status === "cancelled" ||
@@ -485,20 +600,22 @@ export class TripsService {
       }
       Object.assign(trip, writableFields);
     }
-    const savedTrip = await this.tripsRepository.save(trip);
-
-    if (savedTrip.status === "published" && Object.keys(this.omitModeratedFields(writableFields)).length > 0) {
-      await this.tripUpdatesRepository.save(
-        this.tripUpdatesRepository.create({
-          tripId: savedTrip.id,
-          title: "Детали поездки обновлены",
-          body: "Организатор изменил информацию о поездке.",
-        }),
-      );
-    }
+    const hasPublicUpdate = trip.status === "published" &&
+      Object.keys(this.omitModeratedFields(writableFields)).length > 0;
+    const savedTrip = await this.saveTripWithAudit(
+      trip,
+      actor,
+      "trip.updated",
+      hasPublicUpdate
+        ? {
+            title: "Детали поездки обновлены",
+            body: `${actor.name ?? "Организатор"} изменил информацию от имени ${trip.organizer?.displayName ?? "организатора"}.`,
+          }
+        : undefined,
+    );
 
     if (savedTrip.moderationStatus === "pending_review" && savedTrip.pendingRevision) {
-      await this.notificationsService.enqueueModerationSubmitted(savedTrip);
+      await this.safelyNotify(() => this.notificationsService.enqueueModerationSubmitted(savedTrip));
     }
 
     return { tripId: savedTrip.id, before };
@@ -506,7 +623,15 @@ export class TripsService {
 
   private async notifyAboutKeyChanges(trip: TripEntity, before: TripKeySnapshot): Promise<void> {
     if (trip.status === "published") {
-      await this.notificationsService.enqueueTripKeyChanges(trip, before);
+      await this.safelyNotify(() => this.notificationsService.enqueueTripKeyChanges(trip, before));
+    }
+  }
+
+  private async safelyNotify(action: () => Promise<void>): Promise<void> {
+    try {
+      await action();
+    } catch {
+      // Notification delivery is secondary to an already committed trip mutation.
     }
   }
 
@@ -551,14 +676,16 @@ export class TripsService {
   async transition(
     id: string,
     status: Extract<TripStatus, "published" | "cancelled" | "finished">,
-    actor: { id: string; role: "user" | "admin" },
+    actor: { id: string; name?: string; role: "user" | "admin" },
+    transactionManager?: EntityManager,
   ): Promise<TripEntity> {
     const trip = await this.getBySlugOrId(id);
     if (status === "published" && actor.role !== "admin") {
       throw new ForbiddenException("Only an administrator can publish a trip");
     }
-    if (trip.organizer.userId !== actor.id && actor.role !== "admin") {
-      throw new ForbiddenException("Only the trip organizer can change its status");
+    const access = await this.organizerAccessService.getTripAccess(trip, actor);
+    if (!access.canEditTrip) {
+      throw new ForbiddenException("You do not have access to change this trip status");
     }
     if (
       status === "cancelled" &&
@@ -569,22 +696,23 @@ export class TripsService {
       throw new BadRequestException("Only an upcoming active trip can be cancelled");
     }
     trip.status = status;
-    const savedTrip = await this.tripsRepository.save(trip);
-
-    if (status === "published" || status === "cancelled") {
-      await this.tripUpdatesRepository.save(
-        this.tripUpdatesRepository.create({
-          tripId: savedTrip.id,
-          title: status === "published" ? "Поездка опубликована" : "Поездка отменена",
-          body:
-            status === "published"
+    const savedTrip = await this.saveTripWithAudit(
+      trip,
+      actor,
+      status === "cancelled" ? "trip.cancelled" : "trip.updated",
+      status === "published" || status === "cancelled"
+        ? {
+            title: status === "published" ? "Поездка опубликована" : "Поездка отменена",
+            body: status === "published"
               ? "Организатор открыл запись на поездку."
-              : "Организатор отменил поездку.",
-        })
-      );
-      if (status === "cancelled") {
-        await this.notificationsService.enqueueTripCancelled(savedTrip);
-      }
+              : `${actor.name ?? "Организатор"} отменил поездку от имени ${trip.organizer?.displayName ?? "организатора"}.`,
+          }
+        : undefined,
+      transactionManager,
+    );
+
+    if (status === "cancelled" && !transactionManager) {
+      await this.safelyNotify(() => this.notificationsService.enqueueTripCancelled(savedTrip));
     }
 
     return savedTrip;
@@ -592,8 +720,9 @@ export class TripsService {
 
   async submitForReview(id: string, actor: TripActor): Promise<TripEntity> {
     const trip = await this.getBySlugOrId(id);
-    if (trip.organizer.userId !== actor.id) {
-      throw new ForbiddenException("Only the trip organizer can submit it for review");
+    const access = await this.organizerAccessService.getTripAccess(trip, actor);
+    if (!access.canEditTrip) {
+      throw new ForbiddenException("You do not have access to submit this trip for review");
     }
     if (actor.role === "admin") {
       if (trip.status !== "published") {
@@ -614,14 +743,15 @@ export class TripsService {
     trip.moderationComment = null;
     trip.submittedForReviewAt = new Date();
     const savedTrip = await this.tripsRepository.save(trip);
-    await this.notificationsService.enqueueModerationSubmitted(savedTrip);
+    await this.safelyNotify(() => this.notificationsService.enqueueModerationSubmitted(savedTrip));
     return this.getBySlugOrId(id);
   }
 
   async withdrawReview(id: string, actor: TripActor): Promise<TripEntity> {
     const trip = await this.getBySlugOrId(id);
-    if (trip.organizer.userId !== actor.id) {
-      throw new ForbiddenException("Only the trip organizer can withdraw it");
+    const access = await this.organizerAccessService.getTripAccess(trip, actor);
+    if (!access.canEditTrip) {
+      throw new ForbiddenException("You do not have access to withdraw this trip from review");
     }
     if (trip.moderationStatus !== "pending_review") {
       throw new BadRequestException("This trip is not awaiting review");
@@ -703,7 +833,9 @@ export class TripsService {
     }
 
     const savedTrip = await this.tripsRepository.save(trip);
-    await this.notificationsService.enqueueModerationDecision(savedTrip, decision);
+    await this.safelyNotify(() =>
+      this.notificationsService.enqueueModerationDecision(savedTrip, decision),
+    );
     const moderatedTrip = await this.getBySlugOrId(savedTrip.id);
     if (decision === "approve" && isPublishedRevision) {
       await this.notifyAboutKeyChanges(moderatedTrip, before);
@@ -722,18 +854,16 @@ export class TripsService {
    */
   async createImported(
     fields: ImportedTripFields,
-    target: {
-      organizerId: string;
-      importedOrganizerId: string | null;
-      cityId: string;
-      moderationComment: string | null;
-    },
+    target: ImportedTripTarget,
   ): Promise<TripEntity> {
     this.validateStartAtInFuture(fields.startAt.toISOString());
     this.validateSurfaceComposition(fields.asphaltPercent, fields.unpavedPercent);
     const trip = this.tripsRepository.create({
       ...this.mapImportedFields(fields),
       source: "telegram_import",
+      importSourceId: target.importSourceId,
+      managementMode: "platform",
+      sourceSyncMode: "automatic",
       organizerId: target.organizerId,
       importedOrganizerId: target.importedOrganizerId,
       cityId: target.cityId,
@@ -746,8 +876,36 @@ export class TripsService {
       submittedForReviewAt: new Date(),
       publicSlug: await this.createUniqueSlug(fields.title),
     });
-    const savedTrip = await this.tripsRepository.save(trip);
+    const savedTrip = this.dataSource
+      ? await this.dataSource.transaction(async (manager) => {
+          const saved = await manager.save(TripEntity, trip);
+          await this.insertImportedLeaders(manager, saved.id, target.leaders ?? []);
+          return saved;
+        })
+      : await this.tripsRepository.save(trip);
     return this.getBySlugOrId(savedTrip.id);
+  }
+
+  private async insertImportedLeaders(
+    manager: EntityManager,
+    tripId: string,
+    leaders: NonNullable<ImportedTripTarget["leaders"]>,
+  ): Promise<void> {
+    // A single explicit primary is allowed; additional organizer people stay non-primary.
+    let hasPrimary = false;
+    for (const leader of new Map(leaders.map((item) => [item.personOrganizerId, item])).values()) {
+      const isPrimary: boolean = leader.isPrimary && !hasPrimary;
+      hasPrimary ||= isPrimary;
+      await manager.save(TripLeaderEntity, manager.create(TripLeaderEntity, {
+        tripId,
+        personOrganizerId: leader.personOrganizerId,
+        status: "active",
+        isPrimary,
+        isPublic: true,
+        canManage: false,
+        source: "telegram_import",
+      }));
+    }
   }
 
   /**
@@ -758,8 +916,10 @@ export class TripsService {
     id: string,
     fields: ImportedTripFields,
     moderationComment: string | null,
+    target?: ImportedTripTarget,
   ): Promise<ImportedTripUpdateResult> {
     const trip = await this.getBySlugOrId(id);
+    if (trip.managementMode === "organizer" || (trip.sourceSyncMode ?? "automatic") !== "automatic") return "locked";
     if (
       trip.startAt.getTime() <= Date.now() ||
       fields.startAt.getTime() <= Date.now() ||
@@ -767,6 +927,7 @@ export class TripsService {
     ) {
       return "ignored";
     }
+    if (target) await this.syncImportedAttribution(id, target);
     const changed = this.onlyChangedFields(
       trip,
       this.mapImportedFields(fields),
@@ -807,6 +968,7 @@ export class TripsService {
   /** The channel cancelled the ride: cancel it right away, there are no sign-ups to lose. */
   async cancelImported(id: string): Promise<boolean> {
     const trip = await this.getBySlugOrId(id);
+    if (trip.managementMode === "organizer" || (trip.sourceSyncMode ?? "automatic") !== "automatic") return false;
     if (trip.startAt.getTime() <= Date.now() || !["pending_review", "published"].includes(trip.status)) {
       return false;
     }
@@ -829,6 +991,89 @@ export class TripsService {
       );
     }
     return true;
+  }
+
+  private async syncImportedAttribution(id: string, target: ImportedTripTarget): Promise<void> {
+    if (!this.dataSource) return;
+    await this.dataSource.transaction(async (manager) => {
+      await manager.update(TripEntity, { id }, {
+        organizerId: target.organizerId,
+        importedOrganizerId: target.importedOrganizerId,
+        importSourceId: target.importSourceId,
+      });
+      await manager.delete(TripLeaderEntity, { tripId: id, source: "telegram_import" });
+      await this.insertImportedLeaders(manager, id, target.leaders ?? []);
+    });
+  }
+
+  async takeOverImported(id: string, actor: TripActor): Promise<TripEntity> {
+    const trip = await this.getBySlugOrId(id);
+    if (trip.source !== "telegram_import" || trip.managementMode !== "platform") {
+      throw new BadRequestException("Only a platform-managed imported trip can be taken over");
+    }
+    if (!trip.organizerId || !trip.organizer || trip.organizer.kind === "channel") {
+      throw new BadRequestException("Resolve the trip organizer before takeover");
+    }
+    const access = await this.organizerAccessService.getTripAccess(trip, actor);
+    if (!access.isPlatformAdmin && access.membershipRole !== "owner" && access.membershipRole !== "admin") {
+      throw new ForbiddenException("Only a club owner or admin can take over this trip");
+    }
+    trip.managementMode = "organizer";
+    trip.sourceSyncMode = "compare";
+    const saved = this.dataSource
+      ? await this.dataSource.transaction(async (manager) => {
+          const value = await manager.save(TripEntity, trip);
+          await AuditService.record(manager, {
+            actorUserId: actor.id,
+            organizerId: trip.organizerId,
+            tripId: id,
+            action: "trip.taken_over",
+            targetType: "trip",
+            targetId: id,
+            metadata: { sourceSyncMode: "compare" },
+          });
+          return value;
+        })
+      : await this.tripsRepository.save(trip);
+    await this.safelyNotify(() => this.notificationsService.enqueueOrganizerEvent({
+      type: "trip_taken_over",
+      recipientUserIds: [actor.id],
+      critical: false,
+      organizerId: trip.organizerId,
+      organizerName: trip.organizer?.displayName,
+      tripId: saved.id,
+      tripTitle: saved.title,
+      deduplicationKey: `takeover:${saved.id}`,
+    }));
+    return this.getBySlugOrId(saved.id);
+  }
+
+  async assertCanReviewSourceRevision(id: string, actor: TripActor): Promise<void> {
+    const trip = await this.getBySlugOrId(id);
+    if (trip.managementMode !== "organizer" || trip.sourceSyncMode !== "compare") {
+      throw new BadRequestException("No comparable source revision for this trip");
+    }
+    await this.organizerAccessService.assertCanManageTrip(trip, actor);
+  }
+
+  async applyManagedSourceRevision(
+    id: string,
+    fields: ImportedTripFields,
+    actor: TripActor,
+    transactionManager?: EntityManager,
+  ): Promise<TripEntity> {
+    const trip = await this.getBySlugOrId(id);
+    if (trip.managementMode !== "organizer" || trip.sourceSyncMode !== "compare") {
+      throw new BadRequestException("No comparable source revision for this trip");
+    }
+    await this.organizerAccessService.assertCanManageTrip(trip, actor);
+    const mapped = this.mapImportedFields(fields);
+    delete mapped.sourceUrl;
+    delete mapped.externalRegistrationUrl;
+    Object.assign(trip, this.onlyChangedFields(trip, mapped, null));
+    trip.publicSlug = await this.createUniqueSlug(trip.title, trip.id);
+    const saved = await this.saveTripWithAudit(trip, actor, "trip.updated", undefined, transactionManager);
+    return transactionManager ? saved : this.getBySlugOrId(saved.id);
   }
 
   async setImportedCoverImage(id: string, coverImage: UploadedCoverImage): Promise<void> {
@@ -886,11 +1131,8 @@ export class TripsService {
 
   async getRouteFileForDownload(id: string, actor: TripActor | null = null): Promise<RouteFileDownload> {
     const trip = await this.getBySlugOrId(id);
-    if (
-      trip.status !== "published" &&
-      trip.organizer.userId !== actor?.id &&
-      actor?.role !== "admin"
-    ) {
+    const access = await this.organizerAccessService.getTripAccess(trip, actor);
+    if (trip.status !== "published" && !access.canViewPrivate) {
       throw new NotFoundException("Route file not found");
     }
 
@@ -924,11 +1166,8 @@ export class TripsService {
     if (!trip) {
       throw new NotFoundException("Cover image not found");
     }
-    if (
-      trip.status !== "published" &&
-      trip.organizer.userId !== actor?.id &&
-      actor?.role !== "admin"
-    ) {
+    const access = await this.organizerAccessService.getTripAccess(trip, actor);
+    if (trip.status !== "published" && !access.canViewPrivate) {
       throw new NotFoundException("Cover image not found");
     }
     if (!trip.coverImage || !this.isUploadedCoverImageUrl(trip.coverImage)) {
@@ -952,7 +1191,8 @@ export class TripsService {
 
   async getPendingCoverImageForDownload(id: string, actor: TripActor): Promise<CoverImageDownload> {
     const trip = await this.getBySlugOrId(id);
-    if (trip.organizer.userId !== actor.id && actor.role !== "admin") {
+    const access = await this.organizerAccessService.getTripAccess(trip, actor);
+    if (!access.canViewPrivate) {
       throw new NotFoundException("Cover image not found");
     }
     if (!trip.pendingCoverStorageKey) {
@@ -1043,7 +1283,7 @@ export class TripsService {
     trip.moderationComment = null;
     trip.submittedForReviewAt = new Date();
     await this.tripsRepository.save(trip);
-    await this.notificationsService.enqueueModerationSubmitted(trip);
+    await this.safelyNotify(() => this.notificationsService.enqueueModerationSubmitted(trip));
   }
 
   private async promotePendingCoverImage(trip: TripEntity): Promise<void> {

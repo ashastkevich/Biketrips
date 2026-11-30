@@ -1,17 +1,34 @@
 import type {
+  AdminOrganizerClaimRequest,
+  ClaimStatus,
   CreateParticipantInput,
   CreateTripInput,
+  CreateTripLeaderInput,
   City,
+  ClubAuditEvent,
+  ClubInvitationInput,
+  ClubInvitationPreview,
+  ClubMember,
+  CreateClubInput,
+  ImportedPostAttribution,
   ImportRunResult,
   ImportSourceSummary,
+  InvitationPreview,
+  LeadingTrip,
+  OrganizerClaimRequest,
+  OrganizerClaimVerification,
   OrganizerProfile,
+  OrganizerContext,
   ParticipantStatus,
   TripDetail,
   TripFilters,
+  TripLeader,
+  TripLeaderInvitationPreview,
   TripParticipant,
   TripSummary,
   UpdateOrganizerProfileInput,
   UpdateTripInput,
+  UpdateTripLeaderInput,
 } from "@biketrips/domain";
 
 export interface ApiClientOptions {
@@ -125,12 +142,28 @@ export class BikeTripsApiClient {
     return this.post<TripDetail>(`/trips/${encodeURIComponent(id)}/withdraw-review`, {}, true);
   }
 
+  async takeOverTrip(id: string): Promise<TripDetail> {
+    return this.post<TripDetail>(`/trips/${encodeURIComponent(id)}/take-over`, {}, true);
+  }
+
+  async reviewTripSourceRevision(id: string, apply: boolean): Promise<{ id: string; tripId: string; applied: boolean }> {
+    return this.post(`/trips/${encodeURIComponent(id)}/source-sync/review`, { apply }, true);
+  }
+
   async listTripsForModeration(): Promise<TripDetail[]> {
     return this.get<TripDetail[]>("/admin/trips/moderation", true);
   }
 
   async listImportSources(): Promise<ImportSourceSummary[]> {
     return this.get<ImportSourceSummary[]>("/admin/imports", true);
+  }
+
+  async listImportAttributions(sourceId: string): Promise<ImportedPostAttribution[]> {
+    return this.get<ImportedPostAttribution[]>(`/admin/imports/${encodeURIComponent(sourceId)}/attributions`, true);
+  }
+
+  async reviewImportedPostAttribution(id: string, organizerId: string | null): Promise<ImportedPostAttribution> {
+    return this.post<ImportedPostAttribution>(`/admin/imported-posts/${encodeURIComponent(id)}/attribution`, { organizerId }, true);
   }
 
   async runImport(sourceId: string): Promise<ImportRunResult> {
@@ -199,6 +232,45 @@ export class BikeTripsApiClient {
     );
   }
 
+  async listTripLeaders(tripId: string, manage = false): Promise<TripLeader[]> {
+    return this.get<TripLeader[]>(`/trips/${encodeURIComponent(tripId)}/leaders`, manage);
+  }
+
+  async inviteTripLeader(
+    tripId: string,
+    input: CreateTripLeaderInput,
+  ): Promise<TripLeaderInvitationPreview & { token: string }> {
+    return this.post<TripLeaderInvitationPreview & { token: string }>(
+      `/trips/${encodeURIComponent(tripId)}/leaders`,
+      input,
+      true,
+    );
+  }
+
+  async updateTripLeader(
+    tripId: string,
+    leaderId: string,
+    input: UpdateTripLeaderInput,
+  ): Promise<TripLeader> {
+    return this.patch<TripLeader>(
+      `/trips/${encodeURIComponent(tripId)}/leaders/${encodeURIComponent(leaderId)}`,
+      input,
+      true,
+    );
+  }
+
+  async revokeTripLeader(tripId: string, leaderId: string): Promise<TripLeader> {
+    return this.post<TripLeader>(
+      `/trips/${encodeURIComponent(tripId)}/leaders/${encodeURIComponent(leaderId)}/revoke`,
+      {},
+      true,
+    );
+  }
+
+  async listLeadingTrips(): Promise<LeadingTrip[]> {
+    return this.get<LeadingTrip[]>("/me/leading", true);
+  }
+
   /** Public organizer page: always anonymous, it never depends on who is looking. */
   async getOrganizerProfile(id: string): Promise<OrganizerProfile> {
     return this.get<OrganizerProfile>(`/organizers/${encodeURIComponent(id)}`);
@@ -210,6 +282,152 @@ export class BikeTripsApiClient {
 
   async updateMyOrganizerProfile(input: UpdateOrganizerProfileInput): Promise<OrganizerProfile> {
     return this.patch<OrganizerProfile>("/organizers/me", input, true);
+  }
+
+  async listOrganizerContexts(): Promise<{ data: OrganizerContext[] }> {
+    return this.get<{ data: OrganizerContext[] }>("/me/organizers", true);
+  }
+
+  async createClub(input: CreateClubInput): Promise<OrganizerContext> {
+    return this.post<OrganizerContext>("/organizers/clubs", input, true);
+  }
+
+  async updateClub(
+    id: string,
+    input: Omit<Partial<CreateClubInput>, "cityId" | "contactUrl"> & { cityId?: string | null; contactUrl?: string | null; avatarUrl?: string | null },
+  ): Promise<OrganizerContext> {
+    return this.patch<OrganizerContext>(`/organizers/${encodeURIComponent(id)}`, input, true);
+  }
+
+  async listClubTrips(id: string): Promise<TripSummary[]> {
+    return this.get<TripSummary[]>(`/organizers/${encodeURIComponent(id)}/trips`, true);
+  }
+
+  async listClubMembers(id: string): Promise<ClubMember[]> {
+    return this.get<ClubMember[]>(`/organizers/${encodeURIComponent(id)}/members`, true);
+  }
+
+  async listClubAudit(id: string): Promise<ClubAuditEvent[]> {
+    return this.get<ClubAuditEvent[]>(`/organizers/${encodeURIComponent(id)}/audit`, true);
+  }
+
+  async createClubInvitation(
+    id: string,
+    input: ClubInvitationInput,
+  ): Promise<ClubInvitationPreview & { token: string }> {
+    return this.post<ClubInvitationPreview & { token: string }>(
+      `/organizers/${encodeURIComponent(id)}/invitations`,
+      input,
+      true,
+    );
+  }
+
+  async previewInvitation(token: string): Promise<InvitationPreview> {
+    return this.get<InvitationPreview>(`/invitations/${encodeURIComponent(token)}`);
+  }
+
+  async acceptInvitation(token: string): Promise<InvitationPreview> {
+    return this.post<InvitationPreview>("/invitations/accept", { token }, true);
+  }
+
+  async revokeInvitation(id: string): Promise<InvitationPreview> {
+    return this.post<InvitationPreview>(`/invitations/${encodeURIComponent(id)}/revoke`, {}, true);
+  }
+
+  async revokeClubMembership(
+    organizerId: string,
+    membershipId: string,
+    revokeFutureLeaderships = false,
+  ): Promise<{ id: string; status: "revoked"; revokedAt: string }> {
+    return this.post<{ id: string; status: "revoked"; revokedAt: string }>(
+      `/organizers/${encodeURIComponent(organizerId)}/members/${encodeURIComponent(membershipId)}/revoke`,
+      { revokeFutureLeaderships },
+      true,
+    );
+  }
+
+  async reauthenticate(input: { email: string; code: string }): Promise<{
+    reauthToken: string;
+    tokenType: "Bearer";
+    expiresIn: number;
+  }> {
+    return this.post<{ reauthToken: string; tokenType: "Bearer"; expiresIn: number }>(
+      "/auth/reauthenticate",
+      input,
+      true,
+    );
+  }
+
+  async requestOwnershipTransfer(
+    id: string,
+    input: Omit<ClubInvitationInput, "role"> & {
+      previousOwnerRole?: "admin" | "trip_organizer";
+      reauthToken: string;
+    },
+  ): Promise<ClubInvitationPreview & { token: string }> {
+    return this.post<ClubInvitationPreview & { token: string }>(
+      `/organizers/${encodeURIComponent(id)}/ownership-transfers`,
+      input,
+      true,
+    );
+  }
+
+  async archiveClub(id: string, reauthToken: string): Promise<{ id: string; archivedAt: string }> {
+    return this.post<{ id: string; archivedAt: string }>(
+      `/organizers/${encodeURIComponent(id)}/archive`,
+      { reauthToken },
+      true,
+    );
+  }
+
+  async createClaimRequest(organizerId: string, comment?: string): Promise<OrganizerClaimRequest> {
+    return this.post<OrganizerClaimRequest>(
+      `/organizers/${encodeURIComponent(organizerId)}/claim-requests`,
+      { comment },
+      true,
+    );
+  }
+
+  async verifyTelegramClaim(organizerId: string, handle?: string): Promise<OrganizerClaimVerification> {
+    return this.post<OrganizerClaimVerification>(
+      `/organizers/${encodeURIComponent(organizerId)}/claim-requests/telegram/verify`,
+      { handle },
+      true,
+    );
+  }
+
+  async requestOrganizerAccess(organizerId: string, comment?: string): Promise<OrganizerClaimRequest> {
+    return this.post<OrganizerClaimRequest>(
+      `/organizers/${encodeURIComponent(organizerId)}/access-requests`,
+      { comment },
+      true,
+    );
+  }
+
+  async listMyClaimRequests(): Promise<OrganizerClaimRequest[]> {
+    return this.get<OrganizerClaimRequest[]>("/me/claim-requests", true);
+  }
+
+  async cancelClaimRequest(id: string): Promise<OrganizerClaimRequest> {
+    return this.post<OrganizerClaimRequest>(`/me/claim-requests/${encodeURIComponent(id)}/cancel`, {}, true);
+  }
+
+  async listClaimRequestsForAdmin(status?: ClaimStatus): Promise<AdminOrganizerClaimRequest[]> {
+    return this.get<AdminOrganizerClaimRequest[]>(
+      `/admin/claim-requests${status ? `?status=${encodeURIComponent(status)}` : ""}`,
+      true,
+    );
+  }
+
+  async approveClaimRequest(id: string, comment: string, reauthToken: string): Promise<OrganizerClaimRequest> {
+    return this.post<OrganizerClaimRequest>(`/admin/claim-requests/${encodeURIComponent(id)}/approve`, {
+      comment,
+      reauthToken,
+    }, true);
+  }
+
+  async rejectClaimRequest(id: string, comment: string): Promise<OrganizerClaimRequest> {
+    return this.post<OrganizerClaimRequest>(`/admin/claim-requests/${encodeURIComponent(id)}/reject`, { comment }, true);
   }
 
   private async get<TResponse>(path: string, authenticated = false): Promise<TResponse> {

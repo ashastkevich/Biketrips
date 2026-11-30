@@ -12,6 +12,7 @@ import { TripParticipantEntity } from "../../infrastructure/database/entities/tr
 import { UserEntity } from "../../infrastructure/database/entities/user.entity.js";
 import type { TripEntity } from "../../infrastructure/database/entities/trip.entity.js";
 import type { WaitlistEntryEntity } from "../../infrastructure/database/entities/waitlist-entry.entity.js";
+import { OrganizerAccessService } from "../organizers/organizer-access.service.js";
 import { diffTripKeyFields, snapshotTripKeyFields, type TripKeySnapshot } from "./trip-key-changes.js";
 
 type NotificationChannel = NotificationJobEntity["channel"];
@@ -76,6 +77,7 @@ export class NotificationsService {
     private readonly usersRepository: Repository<UserEntity>,
     @InjectRepository(TripParticipantEntity)
     private readonly participantsRepository: Repository<TripParticipantEntity>,
+    private readonly organizerAccessService: OrganizerAccessService,
   ) {}
 
   /** P1-P3: the participant's own registration result. */
@@ -204,16 +206,23 @@ export class NotificationsService {
     trip: TripEntity,
     participant: TripParticipantEntity,
   ): Promise<void> {
-    await this.enqueueForUser(trip.organizer.userId, false, {
-      type: "participant_joined",
-      tripId: trip.id,
-      payload: {
-        title: trip.title,
-        publicSlug: trip.publicSlug,
-        participantName: participant.name,
-        participantStatus: participant.status,
-      },
-    });
+    const recipientUserIds = await this.organizerAccessService.listTripManagerUserIds(trip);
+    await Promise.all(
+      recipientUserIds
+        .filter((userId) => userId !== participant.userId)
+        .map((userId) =>
+          this.enqueueForUser(userId, false, {
+            type: "participant_joined",
+            tripId: trip.id,
+            payload: {
+              title: trip.title,
+              publicSlug: trip.publicSlug,
+              participantName: participant.name,
+              participantStatus: participant.status,
+            },
+          }),
+        ),
+    );
   }
 
   /** Admins hear about trips to review in Telegram, or by email when they have no Telegram. */
@@ -258,6 +267,54 @@ export class NotificationsService {
     if (jobs.length > 0) await this.jobsRepository.save(jobs);
   }
 
+  /** Organizer access and import-review events. Payload is a strict display-only allowlist. */
+  async enqueueOrganizerEvent(input: {
+    type: Extract<NotificationJobType,
+      | "membership_invited" | "membership_accepted" | "membership_revoked"
+      | "ownership_transfer_requested" | "ownership_transferred"
+      | "trip_leader_invited" | "trip_leader_accepted" | "trip_leader_revoked"
+      | "claim_submitted" | "claim_approved" | "claim_rejected" | "reverification_required"
+      | "trip_taken_over" | "attribution_reviewed" | "source_revision_applied" | "source_revision_dismissed">;
+    recipientUserIds: string[];
+    critical: boolean;
+    organizerId: string | null;
+    tripId?: string | null;
+    deduplicationKey: string;
+    actorName?: string;
+    organizerName?: string;
+    tripTitle?: string;
+    role?: string;
+  }): Promise<void> {
+    const recipientUserIds = [...new Set(input.recipientUserIds)];
+    const users = recipientUserIds.length
+      ? await this.usersRepository.find({ where: { id: In(recipientUserIds) }, relations: { telegramAccounts: true } })
+      : [];
+    const payload: Record<string, unknown> = {
+      deduplicationKey: input.deduplicationKey,
+      organizerId: input.organizerId,
+      ...(input.actorName ? { actorName: input.actorName.slice(0, 200) } : {}),
+      ...(input.organizerName ? { organizerName: input.organizerName.slice(0, 200) } : {}),
+      ...(input.tripTitle ? { tripTitle: input.tripTitle.slice(0, 200) } : {}),
+      ...(input.role ? { role: input.role } : {}),
+    };
+    for (const user of users) {
+      for (const channel of resolveChannels(user, input.critical)) {
+        await this.enqueueOnce({
+          channel,
+          type: input.type,
+          recipientUserId: user.id,
+          tripId: input.tripId ?? null,
+          payload,
+        });
+      }
+    }
+  }
+
+  async enqueueOrganizerEventForAdmins(input: Omit<Parameters<NotificationsService["enqueueOrganizerEvent"]>[0], "recipientUserIds">): Promise<void> {
+    const admins = await this.findAdmins();
+    await this.enqueueOrganizerEvent({ ...input, recipientUserIds: admins.map((admin) => admin.id) });
+  }
+
   private findAdmins(): Promise<UserEntity[]> {
     return this.usersRepository.find({
       where: { role: "admin" },
@@ -282,16 +339,19 @@ export class NotificationsService {
       comment: trip.moderationComment,
     };
 
+    const recipientUserIds = await this.organizerAccessService.listTripManagerUserIds(trip);
     await Promise.all(
-      (["telegram", "email"] as const).map((channel) =>
-        this.jobsRepository.save(
-          this.jobsRepository.create({
-            channel,
-            type,
-            recipientUserId: trip.organizer.userId,
-            tripId: trip.id,
-            payload,
-          }),
+      recipientUserIds.flatMap((recipientUserId) =>
+        (["telegram", "email"] as const).map((channel) =>
+          this.jobsRepository.save(
+            this.jobsRepository.create({
+              channel,
+              type,
+              recipientUserId,
+              tripId: trip.id,
+              payload,
+            }),
+          ),
         ),
       ),
     );
@@ -318,23 +378,25 @@ export class NotificationsService {
       where: { tripId: trip.id, status: In(activeParticipantStatuses) },
       relations: { user: { telegramAccounts: true } },
     });
-    return participants.filter((participant) => participant.userId !== trip.organizer?.userId);
+    const managerUserIds = await this.organizerAccessService.listTripManagerUserIds(trip);
+    return participants.filter((participant) => !managerUserIds.includes(participant.userId));
   }
 
   private async enqueueOnce(input: Pick<
     NotificationJobEntity,
     "channel" | "type" | "payload"
-  > & { recipientUserId: string; tripId: string }): Promise<void> {
+  > & { recipientUserId: string; tripId: string | null }): Promise<void> {
     const existing = await this.jobsRepository.findOne({
       where: {
         channel: input.channel,
         type: input.type,
         recipientUserId: input.recipientUserId,
-        tripId: input.tripId,
+        tripId: input.tripId ?? IsNull(),
         status: "queued",
       },
     });
-    if (existing) return;
+    const nextKey = input.payload.deduplicationKey;
+    if (existing && (!nextKey || existing.payload.deduplicationKey === nextKey)) return;
     await this.jobsRepository.save(this.jobsRepository.create(input));
   }
 

@@ -266,6 +266,24 @@ describe("NotificationsService", () => {
 
     expect(job.status).toBe("sent");
   });
+
+  it("deduplicates organizer events and never stores private invitation fields", async () => {
+    const context = createContext();
+    const event = {
+      type: "membership_invited" as const,
+      recipientUserIds: [telegramUserId, telegramUserId],
+      critical: true,
+      organizerId: "club-1",
+      organizerName: "Велоклуб",
+      deduplicationKey: "invitation:1",
+      role: "admin",
+    };
+    await context.service.enqueueOrganizerEvent(event);
+    await context.service.enqueueOrganizerEvent(event);
+    expect(context.jobs).toHaveLength(2);
+    expect(JSON.stringify(context.jobs)).not.toContain("token");
+    expect(context.jobs[0]).toMatchObject({ payload: { organizerName: "Велоклуб", role: "admin" } });
+  });
 });
 
 function createContext() {
@@ -309,8 +327,9 @@ function createContext() {
     }),
   };
   const usersRepository = {
-    find: vi.fn(async ({ where }: { where: { role?: string } }) =>
-      users.filter((user) => !where.role || user.role === where.role),
+    find: vi.fn(async ({ where }: { where: { role?: string; id?: FindOperator<string> } }) =>
+      users.filter((user) => (!where.role || user.role === where.role) &&
+        (!where.id || (where.id.value as unknown as string[]).includes(user.id))),
     ),
     findOne: vi.fn(async ({ where }: { where: { id: string } }) =>
       users.find((user) => user.id === where.id) ?? null,
@@ -323,11 +342,18 @@ function createContext() {
     ),
   };
 
+  const organizerAccessService = {
+    listTripManagerUserIds: vi.fn(async (trip: TripEntity) =>
+      trip.organizer?.userId ? [trip.organizer.userId] : [],
+    ),
+  };
+
   return {
     service: new NotificationsService(
       jobsRepository as never,
       usersRepository as never,
       participantsRepository as never,
+      organizerAccessService as never,
     ),
     jobs,
     participantsRepository,
@@ -340,6 +366,7 @@ function matches(job: NotificationJobEntity, where: Record<string, unknown>): bo
     if (!(expected instanceof FindOperator)) return actual === expected;
     if (expected.type === "lessThanOrEqual") return (actual as Date) <= (expected.value as Date);
     if (expected.type === "not") return actual !== null;
+    if (expected.type === "isNull") return actual === null;
     throw new Error(`Unsupported operator ${expected.type}`);
   });
 }

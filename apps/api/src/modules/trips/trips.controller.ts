@@ -98,27 +98,30 @@ export class TripsController {
     @Query() filters: TripFiltersDto,
     @Req() request: { user: { id: string; role: "user" | "admin" } | null },
   ) {
-    const trips = await this.tripsService.listFeed(filters);
-    return trips.map((trip) => {
-      const canManage =
-        trip.organizer.userId === request.user?.id || request.user?.role === "admin";
-      return serializeTripDetail(trip, {
-        includePendingRevision: canManage,
-        participantContacts: { all: canManage, viewerUserId: request.user?.id },
-      });
-    });
+    const results = await this.tripsService.listFeed(filters, request.user);
+    return results.map(({ trip, access }) =>
+      serializeTripDetail(trip, {
+        includePendingRevision: access.canViewPrivate,
+        viewerCapabilities: access,
+        participantContacts: {
+          all: access.canManageParticipants,
+          viewerUserId: request.user?.id,
+        },
+      }),
+    );
   }
 
   @Get("mine")
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  async listMine(@Req() request: { user: { id: string } }) {
-    const trips = await this.tripsService.listMine(request.user.id);
-    return trips.map((trip) =>
+  async listMine(@Req() request: { user: { id: string; role: "user" | "admin" } }) {
+    const results = await this.tripsService.listMine(request.user);
+    return results.map(({ trip, access }) =>
       serializeTripDetail(trip, {
-        includePendingRevision: trip.organizer.userId === request.user.id,
+        includePendingRevision: access.canViewPrivate,
+        viewerCapabilities: access,
         participantContacts: {
-          all: trip.organizer.userId === request.user.id,
+          all: access.canManageParticipants,
           viewerUserId: request.user.id,
         },
       }),
@@ -191,7 +194,11 @@ export class TripsController {
     const result = await this.tripsService.getVisibleBySlugOrId(slugOrId, request.user);
     return serializeTripDetail(result.trip, {
       includePendingRevision: result.includePendingRevision,
-      participantContacts: { all: result.canManage, viewerUserId: request.user?.id },
+      viewerCapabilities: result.access,
+      participantContacts: {
+        all: result.access.canManageParticipants,
+        viewerUserId: request.user?.id,
+      },
     });
   }
 
@@ -307,6 +314,16 @@ export class TripsController {
     });
   }
 
+  @Post(":id/take-over")
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  async takeOver(
+    @Param("id") id: string,
+    @Req() request: { user: { id: string; role: "user" | "admin" } },
+  ) {
+    return serializeTripDetail(await this.tripsService.takeOverImported(id, request.user));
+  }
+
   @Post(":id/cancel")
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
@@ -370,8 +387,7 @@ export class TripsController {
     @Param("id") id: string,
     @Req() request: { user: { id: string; role: "user" | "admin" } },
   ) {
-    const trip = await this.tripsService.getManagedTrip(id, request.user);
-    const participants = await this.participantsService.listForTrip(trip.id);
+    const participants = await this.participantsService.listForTrip(id, request.user);
     return participants.map((participant) => serializeTripParticipant(participant, true));
   }
 
@@ -384,11 +400,11 @@ export class TripsController {
     @Body() dto: UpdateParticipantStatusDto,
     @Req() request: { user: { id: string; role: "user" | "admin" } },
   ) {
-    const trip = await this.tripsService.getManagedTrip(id, request.user);
     const participant = await this.participantsService.updateStatus(
-      trip.id,
+      id,
       participantId,
       dto.status,
+      request.user,
     );
     return serializeTripParticipant(participant, true);
   }

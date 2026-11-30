@@ -10,10 +10,12 @@ import { ParticipantsService } from "./participants.service.js";
 const tripId = "11111111-1111-4111-8111-111111111111";
 const firstUserId = "22222222-2222-4222-8222-222222222222";
 const secondUserId = "33333333-3333-4333-8333-333333333333";
+const managerActor = { id: firstUserId, role: "user" as const };
 
 describe("ParticipantsService", () => {
   it("lists trip participants with users in creation order", async () => {
     const context = createParticipantsService({
+      trips: [createTrip()],
       participants: [
         createParticipant({
           id: "second",
@@ -27,7 +29,7 @@ describe("ParticipantsService", () => {
       ],
     });
 
-    const participants = await context.service.listForTrip(tripId);
+    const participants = await context.service.listForTrip(tripId, managerActor);
 
     expect(participants.map((participant) => participant.id)).toEqual(["first", "second"]);
     expect(context.repositories.participants.find).toHaveBeenCalledWith({
@@ -82,7 +84,7 @@ describe("ParticipantsService", () => {
     );
     expect(context.repositories.trips.findOne).toHaveBeenCalledWith({
       where: { id: tripId },
-      relations: { organizer: true, city: true },
+      relations: { city: true },
     });
   });
 
@@ -292,7 +294,7 @@ describe("ParticipantsService", () => {
       waitlistEntries: [createWaitlistEntry({ tripId, userId: secondUserId })],
     });
 
-    await context.service.updateStatus(tripId, "waitlisted-participant", "cancelled");
+    await context.service.updateStatus(tripId, "waitlisted-participant", "cancelled", managerActor);
 
     expect(
       context.participants.find((participant) => participant.userId === secondUserId)?.status
@@ -339,7 +341,7 @@ describe("ParticipantsService", () => {
       ],
     });
 
-    await context.service.updateStatus(tripId, "confirmed-participant", "cancelled");
+    await context.service.updateStatus(tripId, "confirmed-participant", "cancelled", managerActor);
 
     expect(
       context.participants.find((participant) => participant.userId === secondUserId)?.status
@@ -367,7 +369,8 @@ describe("ParticipantsService", () => {
     const participant = await context.service.updateStatus(
       tripId,
       "waitlisted-participant",
-      "confirmed"
+      "confirmed",
+      managerActor,
     );
 
     expect(participant.status).toBe("confirmed");
@@ -388,7 +391,12 @@ describe("ParticipantsService", () => {
       ],
     });
 
-    const participant = await context.service.updateStatus(tripId, "pending-participant", "cancelled");
+    const participant = await context.service.updateStatus(
+      tripId,
+      "pending-participant",
+      "cancelled",
+      managerActor,
+    );
 
     expect(context.notifications.enqueueRegistrationDecision).toHaveBeenCalledWith(
       trip,
@@ -413,7 +421,7 @@ describe("ParticipantsService", () => {
     });
 
     await expect(
-      context.service.updateStatus(tripId, "pending-participant", "confirmed")
+      context.service.updateStatus(tripId, "pending-participant", "confirmed", managerActor)
     ).rejects.toThrow(BadRequestException);
     expect(context.participants[1]?.status).toBe("pending");
   });
@@ -441,7 +449,7 @@ describe("ParticipantsService", () => {
     const context = createParticipantsService();
 
     await expect(
-      context.service.updateStatus(tripId, "missing-participant", "confirmed")
+      context.service.updateStatus(tripId, "missing-participant", "confirmed", managerActor)
     ).rejects.toThrow(NotFoundException);
   });
 
@@ -568,19 +576,28 @@ function createParticipantsService(
     }),
   };
 
+  const organizerAccessService = {
+    assertCanManageTrip: vi.fn(async () => undefined),
+    listTripManagerUserIds: vi.fn(async (trip: TestTrip) =>
+      trip.organizer?.userId ? [trip.organizer.userId] : [],
+    ),
+  };
+
   return {
     service: new ParticipantsService(
       dataSource as never,
       tripsRepository as never,
       participantsRepository as never,
       waitlistRepository as never,
-      notifications as never
+      notifications as never,
+      organizerAccessService as never,
     ),
     trips,
     users,
     participants,
     waitlistEntries,
     notifications,
+    organizerAccessService,
     repositories: {
       participants: participantsRepository,
       waitlist: waitlistRepository,

@@ -15,7 +15,23 @@ export interface NotificationJob {
     | "import_summary"
     | "trip_approved"
     | "trip_changes_requested"
-    | "trip_rejected";
+    | "trip_rejected"
+    | "membership_invited"
+    | "membership_accepted"
+    | "membership_revoked"
+    | "ownership_transfer_requested"
+    | "ownership_transferred"
+    | "trip_leader_invited"
+    | "trip_leader_accepted"
+    | "trip_leader_revoked"
+    | "claim_submitted"
+    | "claim_approved"
+    | "claim_rejected"
+    | "reverification_required"
+    | "trip_taken_over"
+    | "attribution_reviewed"
+    | "source_revision_applied"
+    | "source_revision_dismissed";
   destination: string | null;
   payload: Record<string, unknown>;
 }
@@ -84,6 +100,8 @@ function describeChange(change: TripKeyChange, timezone: string): string {
 
 export function notificationText(job: NotificationJob, publicWebUrl: string): NotificationText {
   const title = stringField(job.payload, "title") ?? "Поездка";
+  const organizerName = stringField(job.payload, "organizerName") ?? "организатора";
+  const tripTitle = stringField(job.payload, "tripTitle") ?? title;
   const slug = stringField(job.payload, "publicSlug") ?? "";
   const comment = stringField(job.payload, "comment") ?? "";
   const timezone = stringField(job.payload, "timezone") ?? "Europe/Moscow";
@@ -203,5 +221,36 @@ export function notificationText(job: NotificationJob, publicWebUrl: string): No
         subject: "Поездка отклонена",
         text: `Поездка «${title}» отклонена.\nКомментарий: ${comment}\n${publicWebUrl}/profile`,
       };
+    case "membership_invited":
+    case "ownership_transfer_requested":
+      return { subject: "Приглашение в BikeTrips", text: `Вас пригласили в клуб «${organizerName}». Откройте полученную от инициатора личную ссылку приглашения.` };
+    case "membership_accepted":
+      return { subject: "Приглашение принято", text: `Пользователь принял приглашение в клуб «${organizerName}».\n${publicWebUrl}/clubs/${job.payload.organizerId ?? ""}` };
+    case "membership_revoked":
+      return { subject: "Доступ к клубу отозван", text: `Ваш доступ к клубу «${organizerName}» отозван.\n${publicWebUrl}/profile` };
+    case "ownership_transferred":
+      return { subject: "Владение клубом передано", text: `Передача владения клубом «${organizerName}» завершена.\n${publicWebUrl}/clubs/${job.payload.organizerId ?? ""}` };
+    case "trip_leader_invited":
+      return { subject: "Приглашение стать ведущим", text: `Вас пригласили ведущим поездки «${tripTitle}»${organizerName === "организатора" ? "" : ` от ${organizerName}`}. Используйте полученную личную ссылку.` };
+    case "trip_leader_accepted":
+      return { subject: "Ведущий принял приглашение", text: `Приглашение ведущего поездки «${tripTitle}» принято.` };
+    case "trip_leader_revoked":
+      return { subject: "Назначение ведущим отозвано", text: `Ваше назначение ведущим поездки «${tripTitle}» отозвано.` };
+    case "claim_submitted":
+      return { subject: "Новая заявка на профиль", text: `Поступила заявка на профиль «${organizerName}».\n${publicWebUrl}/admin/claims` };
+    case "claim_approved":
+      return { subject: "Профиль подтверждён", text: `Заявка на профиль «${organizerName}» подтверждена.\n${publicWebUrl}/profile` };
+    case "claim_rejected":
+      return { subject: "Заявка отклонена", text: `Заявка на профиль «${organizerName}» отклонена. Причина доступна в личном кабинете.\n${publicWebUrl}/profile` };
+    case "reverification_required":
+      return { subject: "Нужно повторно подтвердить клуб", text: `Подтверждение клуба «${organizerName}» требует повторной проверки.\n${publicWebUrl}/profile` };
+    case "trip_taken_over":
+      return { subject: "Поездка под управлением клуба", text: `Поездка «${tripTitle}» переведена под управление клуба «${organizerName}».` };
+    case "attribution_reviewed":
+      return { subject: "Атрибуция поездки проверена", text: `Администратор проверил организатора поездки «${tripTitle}».` };
+    case "source_revision_applied":
+      return { subject: "Версия источника применена", text: `Изменения источника применены к поездке «${tripTitle}».` };
+    case "source_revision_dismissed":
+      return { subject: "Версия источника отклонена", text: `Изменения источника для поездки «${tripTitle}» отклонены.` };
   }
 }

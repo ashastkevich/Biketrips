@@ -121,9 +121,10 @@ export class CreateTripDto {
   @IsString()
   coverImage?: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsString()
-  organizerId!: string;
+  organizerId?: string;
 
   @ApiProperty()
   @IsString()

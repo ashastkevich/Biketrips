@@ -9,6 +9,10 @@ import { TripEntity } from "../../infrastructure/database/entities/trip.entity.j
 import { WaitlistEntryEntity } from "../../infrastructure/database/entities/waitlist-entry.entity.js";
 import { UserEntity } from "../../infrastructure/database/entities/user.entity.js";
 import { NotificationsService } from "../notifications/notifications.service.js";
+import {
+  OrganizerAccessService,
+  type OrganizerAccessActor,
+} from "../organizers/organizer-access.service.js";
 import type { CreateParticipantDto } from "./dto/participant.dto.js";
 import { decideRegistrationStatus } from "./registration-policy.js";
 
@@ -24,10 +28,16 @@ export class ParticipantsService {
     @InjectRepository(WaitlistEntryEntity)
     private readonly waitlistRepository: Repository<WaitlistEntryEntity>,
     @Inject(NotificationsService)
-    private readonly notificationsService: NotificationsService
+    private readonly notificationsService: NotificationsService,
+    @Inject(OrganizerAccessService)
+    private readonly organizerAccessService: OrganizerAccessService,
   ) {}
 
-  async listForTrip(tripId: string): Promise<TripParticipantEntity[]> {
+  async listForTrip(
+    tripId: string,
+    actor: OrganizerAccessActor,
+  ): Promise<TripParticipantEntity[]> {
+    await this.assertTripManager(tripId, actor);
     return this.participantsRepository.find({
       where: { tripId },
       relations: { user: { telegramAccounts: true } },
@@ -121,7 +131,9 @@ export class ParticipantsService {
       return { savedParticipant, waitlistPosition };
     });
 
-    await this.notifyAboutJoin(tripId, savedParticipant, waitlistPosition);
+    await this.safelyNotify(() =>
+      this.notifyAboutJoin(tripId, savedParticipant, waitlistPosition),
+    );
 
     return savedParticipant;
   }
@@ -133,17 +145,15 @@ export class ParticipantsService {
   ): Promise<void> {
     const trip = await this.tripsRepository.findOne({
       where: { id: tripId },
-      relations: { organizer: true, city: true },
+      relations: { city: true },
     });
+    if (!trip) return;
 
-    if (!trip || trip.organizer?.userId === participant.userId) {
-      return;
-    }
+    const managerUserIds = await this.organizerAccessService.listTripManagerUserIds(trip);
+    if (managerUserIds.includes(participant.userId)) return;
 
     await this.notificationsService.enqueueRegistration(trip, participant, waitlistPosition);
-    if (trip.organizer) {
-      await this.notificationsService.enqueueParticipantJoined(trip, participant);
-    }
+    await this.notificationsService.enqueueParticipantJoined(trip, participant);
   }
 
   async getForUser(
@@ -185,8 +195,10 @@ export class ParticipantsService {
   async updateStatus(
     tripId: string,
     participantId: string,
-    status: ParticipantStatus
+    status: ParticipantStatus,
+    actor: OrganizerAccessActor,
   ): Promise<TripParticipantEntity> {
+    await this.assertTripManager(tripId, actor);
     const participant = await this.participantsRepository.findOne({
       where: { id: participantId, tripId },
       relations: { trip: { city: true }, user: { telegramAccounts: true } },
@@ -222,13 +234,42 @@ export class ParticipantsService {
 
     if (participant.trip && status !== previousStatus) {
       if (status === "confirmed") {
-        await this.notificationsService.enqueueRegistrationDecision(participant.trip, savedParticipant, "approved");
+        await this.safelyNotify(() =>
+          this.notificationsService.enqueueRegistrationDecision(
+            participant.trip!,
+            savedParticipant,
+            "approved",
+          ),
+        );
       } else if (status === "cancelled") {
-        await this.notificationsService.enqueueRegistrationDecision(participant.trip, savedParticipant, "declined");
+        await this.safelyNotify(() =>
+          this.notificationsService.enqueueRegistrationDecision(
+            participant.trip!,
+            savedParticipant,
+            "declined",
+          ),
+        );
       }
     }
 
     return savedParticipant;
+  }
+
+  private async safelyNotify(action: () => Promise<void>): Promise<void> {
+    try {
+      await action();
+    } catch {
+      // A notification failure must not undo registration or participant status changes.
+    }
+  }
+
+  private async assertTripManager(
+    tripId: string,
+    actor: OrganizerAccessActor,
+  ): Promise<void> {
+    const trip = await this.tripsRepository.findOne({ where: { id: tripId } });
+    if (!trip) throw new NotFoundException("Trip not found");
+    await this.organizerAccessService.assertCanManageTrip(trip, actor);
   }
 
   private async promoteNextWaitlistParticipant(tripId: string): Promise<void> {
@@ -261,6 +302,8 @@ export class ParticipantsService {
     );
     waitlistEntry.promotedAt = new Date();
     await this.waitlistRepository.save(waitlistEntry);
-    await this.notificationsService.enqueueParticipantPromoted(waitlistEntry, trip);
+    await this.safelyNotify(() =>
+      this.notificationsService.enqueueParticipantPromoted(waitlistEntry, trip),
+    );
   }
 }
