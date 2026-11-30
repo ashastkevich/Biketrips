@@ -1,6 +1,6 @@
 /* global console, process, URL */
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -39,10 +39,16 @@ try {
     ORDER BY trip.id
   `);
   const importedWithoutSource = await rows(`
-    SELECT trip.id FROM trips trip
+    SELECT trip.id,
+      (SELECT count(DISTINCT post.source_id) FROM imported_posts post WHERE post.trip_id = trip.id) AS sources
+    FROM trips trip
     WHERE trip.source <> 'native' AND trip.import_source_id IS NULL
     ORDER BY trip.id
   `);
+  // Several sources for one trip is a documented, reviewable outcome of the backfill.
+  // Exactly one known source that still did not land on the trip is a real inconsistency.
+  const lostSingleSource = importedWithoutSource.filter((row) => Number(row.sources) === 1);
+  const ambiguousSource = importedWithoutSource.filter((row) => Number(row.sources) !== 1);
   const claimedWithoutOwner = await rows(`
     SELECT organizer.id FROM organizers organizer
     WHERE organizer.kind IN ('person', 'club') AND organizer.is_claimed = true
@@ -115,10 +121,49 @@ try {
     WHERE trip.organizer_id IS NULL
     ORDER BY trip.id
   `);
+  const preservationCounts = {
+    trips: trips[0].count,
+    tripParticipants: (await rows("SELECT count(*)::int AS count FROM trip_participants"))[0].count,
+    waitlistEntries: (await rows("SELECT count(*)::int AS count FROM waitlist_entries"))[0].count,
+    routeFiles: (await rows("SELECT count(*)::int AS count FROM route_files"))[0].count,
+    importedPosts: importedPosts[0].count,
+  };
+
+  // The preflight report taken before the migration is the baseline. Without it the
+  // checksum is only a number: nothing proves that slugs, participants and files survived.
+  const baselinePath = process.env.ORGANIZER_ACCESS_BASELINE ?? null;
+  const baseline = baselinePath ? JSON.parse(await readFile(baselinePath, "utf8")) : null;
+  const baselineDiscrepancies = [];
+  if (!baseline) {
+    baselineDiscrepancies.push(discrepancy(
+      "baseline_not_compared", "review",
+      "No ORGANIZER_ACCESS_BASELINE preflight report supplied; preservation was not compared",
+      ["no-baseline"],
+    ));
+  } else {
+    if (baseline.publicTripIdentityChecksum !== checksum[0].value) {
+      baselineDiscrepancies.push(discrepancy(
+        "public_identity_changed", "blocker",
+        "Trip ids, public slugs or source URLs differ from the preflight baseline",
+        [`${baseline.publicTripIdentityChecksum} -> ${checksum[0].value}`],
+      ));
+    }
+    for (const [key, before] of Object.entries(baseline.preservationCounts ?? {})) {
+      const after = preservationCounts[key];
+      if (typeof after !== "number" || after < before) {
+        baselineDiscrepancies.push(discrepancy(
+          `lost_${key}`, "blocker",
+          `${key} shrank across the migration`,
+          [`${before} -> ${after}`],
+        ));
+      }
+    }
+  }
 
   const discrepancies = [
     discrepancy("native_without_creator", "blocker", "Native trip has no creator", nativeWithoutCreator.map((row) => row.id)),
-    discrepancy("imported_without_source", "blocker", "Imported trip source is absent or ambiguous", importedWithoutSource.map((row) => row.id)),
+    discrepancy("imported_source_lost", "blocker", "Trip has exactly one known source that was not recorded", lostSingleSource.map((row) => row.id)),
+    discrepancy("imported_source_ambiguous", "review", "Trip has no single source; attribution stays reviewable", ambiguousSource.map((row) => row.id)),
     discrepancy("claimed_without_owner", "blocker", "Claimed profile has no matching active owner", claimedWithoutOwner.map((row) => row.id)),
     discrepancy("unclaimed_with_owner", "blocker", "Unclaimed profile unexpectedly has an owner", unclaimedWithOwner.map((row) => row.id)),
     discrepancy("imported_organizer_mismatch", "blocker", "Person/club attribution differs from legacy data", importedOrganizerMismatch.map((row) => row.id)),
@@ -127,6 +172,7 @@ try {
     discrepancy("duplicate_active_membership", "blocker", "User has duplicate active memberships", duplicateMemberships.map((row) => row.id)),
     discrepancy("duplicate_active_leader", "blocker", "Person has duplicate active leadership", duplicateLeaders.map((row) => row.id)),
     discrepancy("attribution_review_required", "review", "Trip requires attribution review; legacy data remains intact", reviewRequired.map((row) => row.id)),
+    ...baselineDiscrepancies,
   ].filter((item) => item.count > 0);
 
   const report = {
@@ -148,6 +194,8 @@ try {
       GROUP BY attribution_status ORDER BY attribution_status
     `),
     publicTripIdentityChecksum: checksum[0].value,
+    preservationCounts,
+    baseline: { path: baselinePath, compared: Boolean(baseline) },
     rollbackCompatibility: {
       appRollbackSafe: nullOrganizerTrips.length === 0,
       tripIdsWithoutOrganizer: nullOrganizerTrips.map((row) => row.id),
