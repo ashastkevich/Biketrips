@@ -133,10 +133,22 @@ export class BackfillOrganizerTripAttribution1739900000000 implements MigrationI
         CROSS JOIN LATERAL jsonb_array_elements_text(post.extraction -> 'leaderUsernames') WITH ORDINALITY AS username(value, ordinality)
         WHERE post.trip_id IS NOT NULL
           AND jsonb_typeof(post.extraction -> 'leaderUsernames') = 'array'
+      ), ambiguous_usernames AS (
+        -- Telegram handles are unique, but our column is case-sensitive. Two profiles
+        -- sharing a lowercased handle make the match a coin flip: send it to review.
+        SELECT extracted.trip_id, extracted.username
+        FROM extracted_usernames extracted
+        INNER JOIN organizers person ON lower(person.telegram_username) = extracted.username AND person.kind = 'person'
+        GROUP BY extracted.trip_id, extracted.username
+        HAVING count(DISTINCT person.id) > 1
       ), unique_people AS (
         SELECT extracted.trip_id, min(extracted.ordinality) AS ordinality, person.id AS person_id
         FROM extracted_usernames extracted
         INNER JOIN organizers person ON lower(person.telegram_username) = extracted.username AND person.kind = 'person'
+        WHERE NOT EXISTS (
+          SELECT 1 FROM ambiguous_usernames ambiguous
+          WHERE ambiguous.trip_id = extracted.trip_id AND ambiguous.username = extracted.username
+        )
         GROUP BY extracted.trip_id, person.id
       )
       INSERT INTO trip_leaders (
@@ -180,6 +192,24 @@ export class BackfillOrganizerTripAttribution1739900000000 implements MigrationI
           WHEN imported.kind IN ('person', 'club') THEN 'resolved'
           ELSE 'needs_review'
         END
+    `);
+
+    // A leader username that matches several profiles is an ambiguity, not an attribution.
+    await queryRunner.query(`
+      UPDATE imported_posts post
+      SET attribution_status = 'needs_review'
+      WHERE post.attribution_reviewed_at IS NULL
+        AND post.attribution_status IS DISTINCT FROM 'needs_review'
+        AND jsonb_typeof(post.extraction -> 'leaderUsernames') = 'array'
+        AND EXISTS (
+          SELECT 1
+          FROM jsonb_array_elements_text(post.extraction -> 'leaderUsernames') AS username(value)
+          INNER JOIN organizers person
+            ON lower(person.telegram_username) = lower(trim(both '@' from username.value))
+            AND person.kind = 'person'
+          GROUP BY lower(trim(both '@' from username.value))
+          HAVING count(DISTINCT person.id) > 1
+        )
     `);
 
     await queryRunner.query(`

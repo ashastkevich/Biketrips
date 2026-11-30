@@ -306,4 +306,36 @@ describeDatabase("Organizer attribution backfill", () => {
 
     await migration.up(runner);
   }, 60_000);
+
+  it("sends a case-insensitive username collision to review instead of picking a leader", async () => {
+    const migration = new BackfillOrganizerTripAttribution1739900000000();
+    const runner = {
+      query: (sql: string, parameters?: unknown[]) => dataSource.query(sql, parameters),
+    } as QueryRunner;
+    const clubUserId = await insertUser("Collision club placeholder");
+    const upperUserId = await insertUser("Upper leader");
+    const lowerUserId = await insertUser("Lower leader");
+    const channelUserId = await insertUser("Collision channel placeholder");
+    const clubId = await insertOrganizer(clubUserId, "Collision club", "club", false);
+    await insertOrganizer(upperUserId, "Upper leader", "person", false, "Case_Leader");
+    await insertOrganizer(lowerUserId, "Lower leader", "person", false, "case_leader");
+    const channelId = await insertOrganizer(channelUserId, "Collision channel", "channel", false);
+    const cityId = (await dataSource.query(`SELECT id FROM cities WHERE slug = 'moscow'`))[0].id;
+    const sourceId = (await dataSource.query(
+      `INSERT INTO import_sources (handle, title, organizer_id, city_id)
+       VALUES ('collision-source', 'Collision source', $1, $2) RETURNING id`,
+      [channelId, cityId],
+    ))[0].id;
+    const tripId = await insertTrip(channelId, clubId, "collision-ride");
+    await insertPost(sourceId, tripId, 201, { leaderUsernames: ["@case_leader"] });
+
+    await migration.up(runner);
+
+    expect(await dataSource.query(
+      `SELECT person_organizer_id FROM trip_leaders WHERE trip_id = $1`, [tripId],
+    )).toEqual([]);
+    expect((await dataSource.query(
+      `SELECT attribution_status FROM imported_posts WHERE trip_id = $1`, [tripId],
+    ))[0].attribution_status).toBe("needs_review");
+  }, 60_000);
 });
