@@ -213,3 +213,80 @@
 .attribution details { max-height: 340px; overflow: auto; }
 .attribution summary { cursor: pointer; font-weight: 700; }
 .attribution details .attributionLeader { margin-top: 12px; }
+
+.queue, .card, .facts > div, .field > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.field {
+  display: grid;
+  gap: 8px;
+  font-size: 15px;
+}
+
+.field select {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--dark-line);
+  padding: 8px 10px;
+  font: inherit;
+  text-overflow: ellipsis;
+}
+
+.field small, .field > a, .saveRow {
+  font-size: 14px;
+}
+
+.leaderRow, .saveRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.leaderRow > :is(a, strong), .saveRow span {
+  margin-right: auto;
+}
+
+.leaderRow button, .saveRow > button[type="button"] {
+  min-height: 36px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--green-dark);
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.leaderRow button[aria-pressed="true"] {
+  background: #e2edca;
+}
+
+.leaderRow button:last-child {
+  color: #963726;
+}
+
+.leaderRow button:hover, .saveRow > button[type="button"]:hover {
+  text-decoration: underline;
+}
+
+.decisions {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.decisions[inert] {
+  opacity: 0.45;
+}
+
+@media (max-width: 720px) {
+  .card { padding: 14px; }
+  .leaderRow > :is(a, strong), .saveRow span { width: 100%; }
+  .saveRow > button { flex: 1 1 auto; }
+  .field select { font-size: 16px; }
+}

@@ -7,7 +7,7 @@ import { attributionStatusLabels } from "../../lib/labels";
 import { Button } from "../../ui/components";
 import styles from "./moderation.module.css";
 
-async function attributionAction(formData: FormData) {
+export async function attributionAction(formData: FormData) {
   "use server";
   const postId = formData.get("postId");
   if (typeof postId !== "string" || !postId) {
@@ -29,7 +29,7 @@ async function attributionAction(formData: FormData) {
       registrationUrl: registrationUrl || null,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Не удалось сохранить действующих лиц";
+    const message = error instanceof Error ? error.message : "Не удалось сохранить изменения";
     redirect(dest + "error=" + encodeURIComponent(message));
   }
   revalidatePath("/", "layout");

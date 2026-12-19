@@ -260,6 +260,31 @@ test("owner approves a request for trip organizer access", async ({ page }) => {
   await expect(page.getByText(accounts.participant.name, { exact: true })).toBeVisible();
 });
 
+test("moderation edits leaders inline and cancels unsaved changes", async ({ page }) => {
+  await as(page, accounts.platform);
+  await page.goto("/admin/moderation");
+  const card = page.locator("article").filter({ hasText: "E2E Club Leader Ride" });
+  await expect(card.getByText("Действующие лица из поста")).toHaveCount(0);
+  await expect(card.getByRole("combobox", { name: "Организатор" })).toHaveCount(1);
+  await expect(card.getByRole("combobox", { name: "Запись" })).toBeVisible();
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(card.getByRole("button", { name: /Снять роль основного/ })).toBeVisible();
+    const cookieButton = page.getByRole("button", { name: "Понятно" });
+    if (await cookieButton.isVisible()) await cookieButton.click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await card.getByRole("button", { name: /Убрать ведущего/ }).click();
+  await expect(card.locator('[name="primaryLeaderRef"]')).toHaveValue("");
+  await expect(card.locator('form:has([value="approve"]) button')).toBeDisabled();
+  await card.getByLabel("Добавить ведущего").selectOption({ index: 1 });
+  await card.getByRole("button", { name: /Сделать основным/ }).click();
+  await card.getByLabel("Организатор").selectOption("organization:0");
+  await card.getByRole("button", { name: "Отменить изменения" }).click();
+  await expect(card.getByRole("button", { name: /Снять роль основного/ })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Опубликовать" })).toBeVisible();
+});
+
 test("E2E-010 attributes, takes over and reviews an imported trip", async ({ page }) => {
   await as(page, accounts.platform);
   await attributeImportedPost(page, "E2E Source Ride");
@@ -337,7 +362,7 @@ async function attributeImportedPost(page: Page, title: string): Promise<void> {
   await page.goto("/admin/moderation");
   const card = page.locator("article").filter({ hasText: title });
   await card.getByRole("combobox", { name: "Организатор" }).selectOption("organization:0");
-  await card.getByRole("button", { name: "Сохранить действующих лиц" }).click();
+  await card.getByRole("button", { name: /Сохранить изменения|Подтвердить данные/ }).click();
   await expect(page).toHaveURL(/attributionSaved=1/);
   await card.getByRole("button", { name: "Опубликовать" }).click();
   await expect(page.getByText("Решение сохранено")).toBeVisible();

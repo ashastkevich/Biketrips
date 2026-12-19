@@ -5,19 +5,11 @@ import { noIndexMetadata } from "../../lib/site";
 import { notFound, redirect } from "next/navigation";
 
 import { AppTopbar } from "../../lib/app-topbar";
-import {
-  getCurrentUser,
-  getTripsForModeration,
-  moderateTrip,
-} from "../../lib/api";
-import {
-  formatDateTime,
-  formatDifficulty,
-  formatDistance,
-  formatSurfaceComposition,
-} from "../../lib/labels";
+import { getCurrentUser, getTripsForModeration, moderateTrip } from "../../lib/api";
+import { formatDateTime, formatDifficulty, formatDistance, formatSurfaceComposition } from "../../lib/labels";
 import { getOrganizerHref } from "../../lib/organizer-links";
 import {
+  describeAttributionEditor,
   describeImportSource,
   describeTripLeaders,
   describeTripOrganizer,
@@ -25,7 +17,8 @@ import {
 import { getTripEditHref } from "../../lib/trip-links";
 import { Alert, Button, LinkButton } from "../../ui/components";
 import { FormattedText } from "../../ui/formatted-text";
-import { AttributionEditor } from "./attribution-editor";
+import { attributionAction } from "./attribution-editor";
+import { ModerationFields } from "./moderation-fields";
 import styles from "./moderation.module.css";
 
 export const metadata: Metadata = {
@@ -131,11 +124,7 @@ interface ModerationPageProps {
 }
 
 export default async function ModerationPage({ searchParams }: ModerationPageProps) {
-  const [user, result, query] = await Promise.all([
-    getCurrentUser(),
-    getTripsForModeration(),
-    searchParams,
-  ]);
+  const [user, result, query] = await Promise.all([getCurrentUser(), getTripsForModeration(), searchParams]);
   if (!user || user.role !== "admin") notFound();
 
   const error = Array.isArray(query.error) ? query.error[0] : query.error;
@@ -150,11 +139,15 @@ export default async function ModerationPage({ searchParams }: ModerationPagePro
             <h1>Модерация поездок</h1>
           </div>
           <div className={styles.headerActions}>
-            <LinkButton href="/admin/registry" tone="secondary" size="small">Реестр поездок и клубов</LinkButton>
+            <LinkButton href="/admin/registry" tone="secondary" size="small">
+              Реестр поездок и клубов
+            </LinkButton>
             <LinkButton href="/admin/imports" tone="secondary" size="small">
               Импорт из Telegram
             </LinkButton>
-            <LinkButton href="/admin/claims" tone="secondary" size="small">Заявки организаторов</LinkButton>
+            <LinkButton href="/admin/claims" tone="secondary" size="small">
+              Заявки организаторов
+            </LinkButton>
             <strong>{result.data.length} на проверке</strong>
           </div>
         </header>
@@ -170,9 +163,9 @@ export default async function ModerationPage({ searchParams }: ModerationPagePro
           </Alert>
         ) : null}
         {query.attributionSaved ? (
-          <Alert title="Действующие лица сохранены" tone="success">
-            Атрибуция подтверждена. Правки поста в канале больше не перезапишут её автоматически —
-            новая версия придёт на разбор.
+          <Alert title="Данные поездки сохранены" tone="success">
+            Правки поста в канале больше не заменят выбранные данные автоматически — новая версия придёт на
+            разбор.
           </Alert>
         ) : null}
         {error ? (
@@ -194,6 +187,7 @@ export default async function ModerationPage({ searchParams }: ModerationPagePro
               // Imported trips belong to their source channel, not to the organizer the post
               // names, so there is nobody to send them back to: the admin fixes them up.
               const isImported = trip.source !== "native";
+              const editor = isImported ? describeAttributionEditor(trip) : null;
               return (
                 <article className={styles.card} key={trip.id}>
                   <div className={styles.cardHeader}>
@@ -202,16 +196,6 @@ export default async function ModerationPage({ searchParams }: ModerationPagePro
                         {trip.city} · {formatDateTime(trip.startDateTime)}
                       </p>
                       <h2>{trip.title}</h2>
-                      <span>
-                        Организатор:{" "}
-                        {trip.organizer ? (
-                          <Link href={getOrganizerHref(trip.organizer.id)} target="_blank">
-                            {trip.organizer.displayName}
-                          </Link>
-                        ) : (
-                          "не указан"
-                        )}
-                      </span>
                     </div>
                     <span>
                       {isImported ? "Импорт · " : ""}
@@ -233,134 +217,112 @@ export default async function ModerationPage({ searchParams }: ModerationPagePro
                     </Alert>
                   ) : null}
 
-                  <dl className={styles.facts}>
-                    <div>
-                      <dt>Организатор</dt>
-                      <dd>
-                        <OrganizerFact trip={trip} />
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Ведущие</dt>
-                      <dd>
-                        <LeadersFact trip={trip} />
-                      </dd>
-                    </div>
-                    {isImported ? (
+                  <ModerationFields
+                    key={trip.attributionEditor?.version}
+                    editor={editor}
+                    version={trip.attributionEditor?.version}
+                    organizerName={describeTripOrganizer(trip.organizer).displayName}
+                    registrationUrl={trip.externalRegistrationUrl ?? ""}
+                    save={attributionAction}
+                    organizer={<OrganizerFact trip={trip} />}
+                    leaders={<LeadersFact trip={trip} />}
+                    source={isImported ? <ImportSource trip={trip} /> : null}
+                    actions={
+                      <div className={styles.actions}>
+                        <form action={moderationAction}>
+                          <input name="tripId" type="hidden" value={trip.id} />
+                          <input name="imported" type="hidden" value={isImported ? "1" : "0"} />
+                          <input name="decision" type="hidden" value="approve" />
+                          <Button type="submit">Опубликовать</Button>
+                        </form>
+                        {isImported ? (
+                          <LinkButton
+                            href={getTripEditHref(trip, { returnTo: "/", scope: "feed" })}
+                            tone="secondary"
+                          >
+                            Редактировать
+                          </LinkButton>
+                        ) : null}
+                        <form action={moderationAction} className={styles.commentAction}>
+                          <input name="tripId" type="hidden" value={trip.id} />
+                          <input name="imported" type="hidden" value={isImported ? "1" : "0"} />
+                          <textarea
+                            name="comment"
+                            required
+                            placeholder={
+                              isImported
+                                ? "Почему поездка не подходит"
+                                : "Обязательный комментарий организатору"
+                            }
+                          />
+                          <div>
+                            {isImported ? null : (
+                              <Button name="decision" value="request_changes" tone="secondary" type="submit">
+                                Вернуть на исправление
+                              </Button>
+                            )}
+                            <Button name="decision" value="reject" tone="danger" type="submit">
+                              Отклонить окончательно
+                            </Button>
+                          </div>
+                        </form>
+                      </div>
+                    }
+                  >
+                    <dl className={styles.facts}>
                       <div>
-                        <dt>Источник · Telegram-канал</dt>
+                        <dt>Место старта</dt>
+                        <dd>{trip.startLocationName}</dd>
+                      </div>
+                      <div>
+                        <dt>Дистанция</dt>
+                        <dd>{formatDistance(trip.distanceKm)}</dd>
+                      </div>
+                      <div>
+                        <dt>Сложность</dt>
+                        <dd>{formatDifficulty(trip.difficulty)}</dd>
+                      </div>
+                      <div>
+                        <dt>Покрытие</dt>
+                        <dd>{formatSurfaceComposition(trip.asphaltPercent, trip.unpavedPercent)}</dd>
+                      </div>
+                      <div>
+                        <dt>Описание</dt>
                         <dd>
-                          <ImportSource trip={trip} />
+                          <FormattedText text={trip.description} />
                         </dd>
                       </div>
-                    ) : null}
-                    <div>
-                      <dt>Место старта</dt>
-                      <dd>{trip.startLocationName}</dd>
-                    </div>
-                    <div>
-                      <dt>Дистанция</dt>
-                      <dd>{formatDistance(trip.distanceKm)}</dd>
-                    </div>
-                    <div>
-                      <dt>Сложность</dt>
-                      <dd>{formatDifficulty(trip.difficulty)}</dd>
-                    </div>
-                    <div>
-                      <dt>Покрытие</dt>
-                      <dd>{formatSurfaceComposition(trip.asphaltPercent, trip.unpavedPercent)}</dd>
-                    </div>
-                    {isImported ? (
                       <div>
-                        <dt>Запись</dt>
-                        <dd>{trip.externalRegistrationUrl ?? trip.sourceUrl ?? "Не указана"}</dd>
+                        <dt>Маршрут</dt>
+                        <dd>
+                          {trip.routeDescription ? (
+                            <FormattedText text={trip.routeDescription} />
+                          ) : (
+                            "Не указан"
+                          )}
+                        </dd>
                       </div>
-                    ) : null}
-                    <div>
-                      <dt>Описание</dt>
-                      <dd>
-                        <FormattedText text={trip.description} />
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Маршрут</dt>
-                      <dd>
-                        {trip.routeDescription ? (
-                          <FormattedText text={trip.routeDescription} />
-                        ) : (
-                          "Не указан"
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Снаряжение</dt>
-                      <dd>{trip.equipmentRequirements || "Не указано"}</dd>
-                    </div>
-                    <div>
-                      <dt>Правила</dt>
-                      <dd>{trip.rules || "Не указаны"}</dd>
-                    </div>
-                  </dl>
+                      <div>
+                        <dt>Снаряжение</dt>
+                        <dd>{trip.equipmentRequirements || "Не указано"}</dd>
+                      </div>
+                      <div>
+                        <dt>Правила</dt>
+                        <dd>{trip.rules || "Не указаны"}</dd>
+                      </div>
+                    </dl>
 
-                  {isImported ? <AttributionEditor trip={trip} /> : null}
-
-                  {trip.coverImage ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      className={styles.cover}
-                      src={
-                        trip.coverImage.startsWith("/trips/")
-                          ? `/api${trip.coverImage}`
-                          : trip.coverImage
-                      }
-                      alt="Обложка поездки"
-                    />
-                  ) : null}
-
-                  <div className={styles.actions}>
-                    <form action={moderationAction}>
-                      <input name="tripId" type="hidden" value={trip.id} />
-                      <input name="imported" type="hidden" value={isImported ? "1" : "0"} />
-                      <input name="decision" type="hidden" value="approve" />
-                      <Button type="submit">Опубликовать</Button>
-                    </form>
-                    {isImported ? (
-                      <LinkButton
-                        href={getTripEditHref(trip, { returnTo: "/", scope: "feed" })}
-                        tone="secondary"
-                      >
-                        Редактировать
-                      </LinkButton>
-                    ) : null}
-                    <form action={moderationAction} className={styles.commentAction}>
-                      <input name="tripId" type="hidden" value={trip.id} />
-                      <input name="imported" type="hidden" value={isImported ? "1" : "0"} />
-                      <textarea
-                        name="comment"
-                        required
-                        placeholder={
-                          isImported
-                            ? "Почему поездка не подходит"
-                            : "Обязательный комментарий организатору"
+                    {trip.coverImage ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        className={styles.cover}
+                        src={
+                          trip.coverImage.startsWith("/trips/") ? `/api${trip.coverImage}` : trip.coverImage
                         }
+                        alt="Обложка поездки"
                       />
-                      <div>
-                        {isImported ? null : (
-                          <Button
-                            name="decision"
-                            value="request_changes"
-                            tone="secondary"
-                            type="submit"
-                          >
-                            Вернуть на исправление
-                          </Button>
-                        )}
-                        <Button name="decision" value="reject" tone="danger" type="submit">
-                          Отклонить окончательно
-                        </Button>
-                      </div>
-                    </form>
-                  </div>
+                    ) : null}
+                  </ModerationFields>
                 </article>
               );
             })
