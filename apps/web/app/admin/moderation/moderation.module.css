@@ -150,3 +150,66 @@
 .facts dd p {
   margin: 0;
 }
+
+.attribution {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.12));
+  border-radius: 12px;
+  background: var(--surface-muted, rgba(0, 0, 0, 0.02));
+}
+
+.attribution h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.attribution label,
+.attribution legend {
+  display: grid;
+  gap: 4px;
+  font-size: 0.9rem;
+}
+
+.attribution fieldset {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.12));
+  border-radius: 8px;
+}
+
+.attribution select {
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+
+.attributionLeader {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+}
+
+.attributionLeader label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.attributionHint {
+  margin: 0;
+  font-size: 0.85rem;
+  opacity: 0.75;
+}
+
+.attribution, .attribution fieldset, .attribution label, .attribution select {
+  min-width: 0;
+  max-width: 100%;
+}
+.attribution select { width: 100%; }
+.attribution details { max-height: 340px; overflow: auto; }
+.attribution summary { cursor: pointer; font-weight: 700; }
+.attribution details .attributionLeader { margin-top: 12px; }

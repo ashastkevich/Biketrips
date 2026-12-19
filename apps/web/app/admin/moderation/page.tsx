@@ -5,7 +5,11 @@ import { noIndexMetadata } from "../../lib/site";
 import { notFound, redirect } from "next/navigation";
 
 import { AppTopbar } from "../../lib/app-topbar";
-import { getCurrentUser, getTripsForModeration, moderateTrip } from "../../lib/api";
+import {
+  getCurrentUser,
+  getTripsForModeration,
+  moderateTrip,
+} from "../../lib/api";
 import {
   formatDateTime,
   formatDifficulty,
@@ -13,9 +17,15 @@ import {
   formatSurfaceComposition,
 } from "../../lib/labels";
 import { getOrganizerHref } from "../../lib/organizer-links";
+import {
+  describeImportSource,
+  describeTripLeaders,
+  describeTripOrganizer,
+} from "../../lib/import-source";
 import { getTripEditHref } from "../../lib/trip-links";
 import { Alert, Button, LinkButton } from "../../ui/components";
 import { FormattedText } from "../../ui/formatted-text";
+import { AttributionEditor } from "./attribution-editor";
 import styles from "./moderation.module.css";
 
 export const metadata: Metadata = {
@@ -45,22 +55,23 @@ async function moderationAction(formData: FormData) {
   redirect(`/admin/moderation?saved=${imported ? "imported" : "1"}`);
 }
 
-/** Who the post names as the organizer: a link to their profile, or "Не указано". */
-function ImportedOrganizer({ trip }: { trip: TripDetail }) {
-  const organizer = trip.importedOrganizer;
-  if (!organizer) return <>Не указано</>;
+/** Who the trip is attributed to: a club or a person, never the source channel. */
+function OrganizerFact({ trip }: { trip: TripDetail }) {
+  const organizer = describeTripOrganizer(trip.organizer);
+  if (!organizer.id) return <>{organizer.displayName}</>;
+  const username = trip.importedOrganizer?.telegramUsername;
   return (
     <>
       <Link href={getOrganizerHref(organizer.id)} target="_blank">
         {organizer.displayName}
       </Link>
-      {organizer.kind === "club" ? " · клуб" : null}
-      {organizer.kind === "channel" ? " · канал-источник" : null}
-      {organizer.telegramUsername ? (
+      {organizer.kindLabel ? ` · ${organizer.kindLabel}` : null}
+      {organizer.isVerified ? " · подтверждён" : " · не подтверждён"}
+      {username ? (
         <>
           {" · "}
-          <a href={`https://t.me/${organizer.telegramUsername}`} target="_blank" rel="noopener noreferrer">
-            @{organizer.telegramUsername}
+          <a href={`https://t.me/${username}`} target="_blank" rel="noopener noreferrer">
+            @{username}
           </a>
         </>
       ) : null}
@@ -70,25 +81,47 @@ function ImportedOrganizer({ trip }: { trip: TripDetail }) {
 
 /** The Telegram channel an imported trip came from and the post itself. */
 function ImportSource({ trip }: { trip: TripDetail }) {
-  const channelUrl = trip.organizer?.kind === "channel" ? trip.organizer.contactUrl : null;
-  const channelName = trip.organizer?.displayName ?? "Канал не указан";
+  const source = describeImportSource(trip);
   return (
     <>
-      {channelUrl ? (
-        <a href={channelUrl} target="_blank" rel="noopener noreferrer">
-          {channelName}
-        </a>
+      {source.channelName ? (
+        source.channelUrl ? (
+          <a href={source.channelUrl} target="_blank" rel="noopener noreferrer">
+            {source.channelName}
+          </a>
+        ) : (
+          source.channelName
+        )
       ) : (
-        channelName
+        "Канал не определён"
       )}
-      {trip.sourceUrl ? (
+      {source.postUrl ? (
         <>
           {" · "}
-          <a href={trip.sourceUrl} target="_blank" rel="noopener noreferrer">
+          <a href={source.postUrl} target="_blank" rel="noopener noreferrer">
             исходный пост
           </a>
         </>
       ) : null}
+    </>
+  );
+}
+
+/** Named ride leaders, primary first; they are separate from the organizer. */
+function LeadersFact({ trip }: { trip: TripDetail }) {
+  const leaders = describeTripLeaders(trip.leaders);
+  if (leaders.length === 0) return <>Не указаны</>;
+  return (
+    <>
+      {leaders.map((leader, index) => (
+        <span key={leader.id}>
+          {index > 0 ? ", " : null}
+          <Link href={getOrganizerHref(leader.id)} target="_blank">
+            {leader.displayName}
+          </Link>
+          {leader.isPrimary ? " · основной" : null}
+        </span>
+      ))}
     </>
   );
 }
@@ -117,6 +150,7 @@ export default async function ModerationPage({ searchParams }: ModerationPagePro
             <h1>Модерация поездок</h1>
           </div>
           <div className={styles.headerActions}>
+            <LinkButton href="/admin/registry" tone="secondary" size="small">Реестр поездок и клубов</LinkButton>
             <LinkButton href="/admin/imports" tone="secondary" size="small">
               Импорт из Telegram
             </LinkButton>
@@ -133,6 +167,12 @@ export default async function ModerationPage({ searchParams }: ModerationPagePro
         {query.saved === "imported" ? (
           <Alert title="Решение сохранено" tone="success">
             Поездка импортирована из Telegram, поэтому организатору уведомление не отправляется.
+          </Alert>
+        ) : null}
+        {query.attributionSaved ? (
+          <Alert title="Действующие лица сохранены" tone="success">
+            Атрибуция подтверждена. Правки поста в канале больше не перезапишут её автоматически —
+            новая версия придёт на разбор.
           </Alert>
         ) : null}
         {error ? (
@@ -164,9 +204,7 @@ export default async function ModerationPage({ searchParams }: ModerationPagePro
                       <h2>{trip.title}</h2>
                       <span>
                         Организатор:{" "}
-                        {isImported ? (
-                          (trip.importedOrganizer?.displayName ?? "не указан")
-                        ) : trip.organizer ? (
+                        {trip.organizer ? (
                           <Link href={getOrganizerHref(trip.organizer.id)} target="_blank">
                             {trip.organizer.displayName}
                           </Link>
@@ -196,21 +234,25 @@ export default async function ModerationPage({ searchParams }: ModerationPagePro
                   ) : null}
 
                   <dl className={styles.facts}>
+                    <div>
+                      <dt>Организатор</dt>
+                      <dd>
+                        <OrganizerFact trip={trip} />
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Ведущие</dt>
+                      <dd>
+                        <LeadersFact trip={trip} />
+                      </dd>
+                    </div>
                     {isImported ? (
-                      <>
-                        <div>
-                          <dt>Организатор</dt>
-                          <dd>
-                            <ImportedOrganizer trip={trip} />
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>Источник · Telegram-канал</dt>
-                          <dd>
-                            <ImportSource trip={trip} />
-                          </dd>
-                        </div>
-                      </>
+                      <div>
+                        <dt>Источник · Telegram-канал</dt>
+                        <dd>
+                          <ImportSource trip={trip} />
+                        </dd>
+                      </div>
                     ) : null}
                     <div>
                       <dt>Место старта</dt>
@@ -259,6 +301,8 @@ export default async function ModerationPage({ searchParams }: ModerationPagePro
                       <dd>{trip.rules || "Не указаны"}</dd>
                     </div>
                   </dl>
+
+                  {isImported ? <AttributionEditor trip={trip} /> : null}
 
                   {trip.coverImage ? (
                     // eslint-disable-next-line @next/next/no-img-element

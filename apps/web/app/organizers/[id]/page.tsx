@@ -3,7 +3,7 @@ import type { TripSummary } from "@biketrips/domain";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { getMyOrganizerProfile, getOrganizerProfile } from "../../lib/api";
+import { getMyOrganizerProfile, getOrganizerContexts, getOrganizerProfile } from "../../lib/api";
 import { AppTopbar } from "../../lib/app-topbar";
 import { getTripCardProps } from "../../lib/components";
 import {
@@ -60,6 +60,8 @@ export default async function OrganizerPage({ params }: OrganizerPageProps) {
   const profile = result.data;
   if (!profile) notFound();
 
+  const inClub = profile.kind === "club" && !profile.isClaimable && !profile.accessUnavailable &&
+    (await getOrganizerContexts()).some((context) => context.organizer.id === profile.id);
   const isOwner = myProfile?.id === profile.id;
   const meta = [profile.city, `Организует поездки с ${formatOrganizingSince(profile.organizingSince)}`]
     .filter(Boolean)
@@ -98,10 +100,10 @@ export default async function OrganizerPage({ params }: OrganizerPageProps) {
 
         {profile.isClaimable ? (
           <section className={styles.claim}>
-            <p>Профиль создан по анонсам поездок. Подтвердите связь с ним через Telegram или отправьте заявку на ручную проверку — доступ не выдаётся автоматически при входе.</p>
+            <p>Профиль создан по анонсам поездок. Отправьте заявку на ручную проверку.{profile.canVerifyTelegram ? " Также доступна проверка через Telegram." : ""}</p>
             <Link className={styles.claimLink} href={`/organizers/${id}/claim`}>Это мой профиль</Link>
           </section>
-        ) : profile.kind === "club" && !isOwner ? (
+        ) : profile.kind === "club" && !profile.accessUnavailable && !inClub ? (
           <section className={styles.claim}>
             <p>Вы работаете с этим клубом? Владелец может пригласить вас в команду; также можно отправить запрос на доступ.</p>
             <Link className={styles.claimLink} href={`/organizers/${id}/claim`}>Запросить доступ к клубу</Link>

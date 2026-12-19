@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import pg from "pg";
+import { organizerBaseline } from "./organizer-access-baseline.mjs";
 
 const connectionString =
   process.env.DATABASE_URL ?? "postgres://biketrips:biketrips@localhost:5432/biketrips";
@@ -32,7 +33,8 @@ async function count(sql) {
 await client.connect();
 
 try {
-  await client.query("BEGIN READ ONLY");
+  await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  const integrity = await organizerBaseline(client);
 
   // Usernames are matched case-insensitively by the backfill but stored case-sensitively.
   // Two profiles sharing a lowercased handle make leader attribution a coin flip, so they
@@ -68,8 +70,25 @@ try {
     ORDER BY rider.id
   `);
 
+  // PRD 13.5: the organizer chain ends at the source channel. A trip whose posts span no
+  // source or several sources has no channel to fall back to, so it needs a manual decision
+  // before the switch — otherwise it stays the only kind of trip without an organizer.
+  const importedTripsChainCannotFill = await rows(`
+    SELECT trip.id
+    FROM trips trip
+    WHERE trip.source <> 'native'
+      AND trip.imported_organizer_id IS NULL
+      AND (
+        SELECT count(DISTINCT post.source_id)
+        FROM imported_posts post
+        WHERE post.trip_id = trip.id
+      ) <> 1
+    ORDER BY trip.id
+  `);
+
   const report = {
     generatedAt: new Date().toISOString(),
+    integrity,
     organizers: await rows(`
       SELECT kind, is_claimed, count(*)::int AS count
       FROM organizers
@@ -98,18 +117,11 @@ try {
           WHERE post.trip_id = trip.id AND post.source_id IS NOT NULL
         )
     `),
-    // These trips lose their organizer row in the attribution backfill. The application
-    // build deployed before that migration cannot read them, so an app rollback would 500.
-    tripsThatWillLoseOrganizerRow: await count(`
-      SELECT count(*)::int AS count
-      FROM trips trip
-      WHERE trip.source <> 'native'
-        AND trip.imported_organizer_id IS NULL
-        AND (
-          SELECT count(DISTINCT post.source_id)
-          FROM imported_posts post
-          WHERE post.trip_id = trip.id
-        ) = 1
+    importedTripsChainCannotFill: importedTripsChainCannotFill.length,
+    tripsNeedingFallbackReview: await count(`
+      SELECT count(*)::int AS count FROM trips t
+      LEFT JOIN organizers o ON o.id=t.imported_organizer_id
+      WHERE t.source <> 'native' AND (o.id IS NULL OR o.kind='channel')
     `),
     placeholderUsersWithUnexpectedDependencies: placeholderUsersWithDependencies.length,
     channelOrganizersUsedAsImportedOrganizer: await count(`
@@ -158,6 +170,11 @@ try {
       reason: "Unclaimed placeholder user owns participants, waitlist entries or a Telegram account",
       ids: placeholderUsersWithDependencies.map((row) => row.id),
     },
+    {
+      key: "imported_trip_without_single_source",
+      reason: "Imported trip has no single source, so the organizer chain cannot fill it; attribute it manually",
+      ids: importedTripsChainCannotFill.map((row) => row.id),
+    },
   ].filter((item) => item.ids.length > 0);
 
   report.ok = blockers.length === 0;
@@ -175,11 +192,8 @@ try {
 
   console.log(JSON.stringify(report, null, 2));
   console.log(`Preflight report: ${outputPath}`);
-  if (report.tripsThatWillLoseOrganizerRow > 0) {
-    console.warn(
-      `WARNING: ${report.tripsThatWillLoseOrganizerRow} trip(s) will have no organizer row after the backfill. ` +
-      "Deploy a NULL-tolerant build before migrating; see the switch runbook.",
-    );
+  if (report.tripsNeedingFallbackReview > 0) {
+    console.warn(`${report.tripsNeedingFallbackReview} imports lack a person or club. Check the fallback queue after migration.`);
   }
   if (!report.ok) {
     console.error(`Preflight blocked: ${blockers.map((item) => item.key).join(", ")}. Resolve the listed ids first.`);

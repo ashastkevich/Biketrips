@@ -5,6 +5,7 @@ import {
   Inject,
   Param,
   ParseUUIDPipe,
+  ParseBoolPipe,
   Post,
   Query,
   Req,
@@ -56,6 +57,21 @@ export class OrganizerClaimsController {
     @Req() request: { user: OrganizerAccessActor },
   ) {
     return this.claims.requestAccess(id, request.user, dto.comment);
+  }
+
+  @Get(":id/access-requests")
+  pending(@Param("id", new ParseUUIDPipe()) id: string, @Req() request: { user: OrganizerAccessActor }) {
+    return this.claims.listAccessRequests(id, request.user);
+  }
+
+  @Post(":id/access-requests/:requestId/decision")
+  decide(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Param("requestId", new ParseUUIDPipe()) requestId: string,
+    @Body("approve", new ParseBoolPipe()) approve: boolean,
+    @Req() request: { user: OrganizerAccessActor },
+  ) {
+    return this.claims.decideAccess(id, requestId, request.user, approve);
   }
 
   @Post(":id/telegram/reverify")

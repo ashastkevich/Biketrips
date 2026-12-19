@@ -17,7 +17,7 @@ import {
   type OrganizerContext,
   type OrganizerMembershipRole,
 } from "@biketrips/domain";
-import { DataSource, In, type EntityManager } from "typeorm";
+import { DataSource, In, MoreThan, type EntityManager } from "typeorm";
 
 import { AuditEventEntity } from "../../infrastructure/database/entities/audit-event.entity.js";
 import { OrganizerInvitationEntity } from "../../infrastructure/database/entities/organizer-invitation.entity.js";
@@ -79,6 +79,7 @@ export class ClubsService {
     const contexts = new Map<string, OrganizerContext>();
     if (personal) contexts.set(personal.id, this.toContext(personal, "owner"));
     for (const membership of clubMemberships) {
+      // Legacy channel profiles are sources, not clubs; they stay out of the cabinet list.
       if (membership.organizer.kind !== "channel") {
         contexts.set(membership.organizerId, this.toContext(membership.organizer, membership.role));
       }
@@ -228,6 +229,39 @@ export class ClubsService {
       }));
   }
 
+  async pendingInvitations(organizerId: string, actor: OrganizerAccessActor) {
+    const member = await this.requireMembership(this.dataSource.manager, organizerId, actor, ["owner", "admin"]);
+    const rows = await this.dataSource.getRepository(OrganizerInvitationEntity).find({
+      where: {
+        organizerId, status: "pending", expiresAt: MoreThan(new Date()),
+        kind: In(["club_membership", "ownership_transfer"]),
+        ...(member.role === "owner" ? {} : { role: "trip_organizer" as const }),
+      },
+      relations: { invitee: true, organizer: true },
+      order: { createdAt: "DESC" },
+    });
+    return rows.map(row => ({
+      ...this.serializeInvitation(row, row.organizer),
+      recipient: row.invitee?.name ?? row.inviteeEmail ?? `@${row.inviteeTelegramUsername}`,
+    }));
+  }
+
+  async demoteAdmin(organizerId: string, membershipId: string, actor: OrganizerAccessActor) {
+    return this.dataSource.transaction(async manager => {
+      this.assertClubActive(await this.lockClub(manager, organizerId));
+      await this.requireMembership(manager, organizerId, actor, ["owner"]);
+      const member = await manager.findOne(OrganizerMembershipEntity, {
+        where: { id: membershipId, organizerId, role: "admin", status: "active" },
+        lock: { mode: "pessimistic_write" },
+      });
+      if (!member) throw new ConflictException("Роль администратора уже изменилась");
+      member.role = "trip_organizer";
+      await manager.save(member);
+      await this.audit(manager, actor.id, organizerId, "membership.role_changed", "membership", member.id, { role: member.role });
+      return { id: member.id, role: member.role };
+    });
+  }
+
   async createInvitation(
     organizerId: string,
     actor: OrganizerAccessActor,
@@ -275,7 +309,7 @@ export class ClubsService {
         const existing = await manager.findOne(OrganizerMembershipEntity, {
           where: { organizerId, userId: invitee.id, status: "active" },
         });
-        if (existing && (kind === "club_membership" || existing.role === "owner")) {
+        if (existing && (existing.role === "owner" || (kind === "club_membership" && !(existing.role === "trip_organizer" && role === "admin" && dto.userId)))) {
           console.info(JSON.stringify({ level: "info", event: "organizer.duplicate_invitation", organizerId, actorUserId: actor.id, kind }));
           throw new ConflictException("Пользователь уже состоит в команде клуба");
         }
@@ -360,8 +394,14 @@ export class ClubsService {
           where: { organizerId: club.id, userId: actor.id, status: "active" },
           lock: { mode: "pessimistic_write" },
         });
-        if (active) throw new ConflictException("У вас уже есть активная роль в этом клубе");
-        await manager.save(OrganizerMembershipEntity, manager.create(OrganizerMembershipEntity, {
+        if (active) {
+          if (active.role !== "trip_organizer" || invitation.role !== "admin" || invitation.inviteeUserId !== actor.id) {
+            throw new ConflictException("У вас уже есть активная роль в этом клубе");
+          }
+          active.role = "admin";
+          await manager.save(active);
+          await this.audit(manager, actor.id, club.id, "membership.role_changed", "membership", active.id, { role: active.role });
+        } else await manager.save(OrganizerMembershipEntity, manager.create(OrganizerMembershipEntity, {
           organizerId: club.id,
           userId: actor.id,
           role: invitation.role as OrganizerMembershipRole,
@@ -459,14 +499,14 @@ export class ClubsService {
         where: { organizerId: invitation.organizerId, userId: actor.id, status: "active" },
       });
       const isOwner = membership?.role === "owner";
-      const canRevoke = invitation.invitedByUserId === actor.id ||
-        (invitation.kind === "ownership_transfer" ? isOwner : Boolean(membership && membership.role !== "trip_organizer"));
+      const canRevoke = isOwner || (membership?.role === "admin" && invitation.role === "trip_organizer");
       if (!canRevoke) throw new ForbiddenException("Недостаточно прав для отзыва приглашения");
       invitation.status = "revoked";
       invitation.revokedAt = new Date();
       invitation.revokedByUserId = actor.id;
       await manager.save(OrganizerInvitationEntity, invitation);
       const club = await this.lockClub(manager, invitation.organizerId);
+      await this.audit(manager, actor.id, club.id, "invitation.revoked", "invitation", invitation.id, { role: invitation.role });
       return this.serializeInvitation(invitation, club);
     });
   }
@@ -489,38 +529,42 @@ export class ClubsService {
       if (!canRevokeClubRole(actorMembership.role, target.role)) {
         throw new ForbiddenException("Недостаточно прав для отзыва этой роли");
       }
-      const futureLeaderships = await this.findFutureLeaderships(manager, target.userId);
-      if (futureLeaderships.length && !revokeFutureLeaderships) {
-        throw new ConflictException({
-          message: "У пользователя есть назначения ведущим будущих поездок",
-          futureLeadershipsCount: futureLeaderships.length,
-          requiresRevokeFutureLeaderships: true,
-        });
-      }
+      const futureLeaderships = await this.findFutureLeaderships(manager, organizerId, target.userId);
       const now = new Date();
       target.status = "revoked";
       target.revokedAt = now;
       target.revokedByUserId = actor.id;
       await manager.save(OrganizerMembershipEntity, target);
-      if (futureLeaderships.length) {
+      if (revokeFutureLeaderships && futureLeaderships.length) {
         await manager.createQueryBuilder()
           .update(TripLeaderEntity)
-          .set({ status: "revoked", revokedAt: now, revokedByUserId: actor.id })
+          .set({ canManage: false })
           .whereInIds(futureLeaderships.map((leader) => leader.id))
           .execute();
       }
-      // Invitations the revoked member issued must not outlive their own access.
+      // Withdraw pending offers to this member as well as offers they issued.
+      const offers = await manager.find(OrganizerInvitationEntity, {
+        where: [
+          { organizerId, status: "pending", invitedByUserId: target.userId },
+          { organizerId, status: "pending", inviteeUserId: target.userId },
+        ],
+      });
+      const pendingLeaderIds = offers.flatMap(offer => offer.tripLeaderId ? [offer.tripLeaderId] : []);
+      if (pendingLeaderIds.length) {
+        await manager.update(TripLeaderEntity, { id: In(pendingLeaderIds), status: "pending" },
+          { status: "revoked", revokedAt: now, revokedByUserId: actor.id });
+      }
       const revokedInvitations = await manager.createQueryBuilder()
         .update(OrganizerInvitationEntity)
         .set({ status: "revoked", revokedAt: now, revokedByUserId: actor.id })
         .where(
-          "organizer_id = :organizerId AND invited_by_user_id = :targetUserId AND status = 'pending'",
+          "organizer_id = :organizerId AND (invited_by_user_id = :targetUserId OR invitee_user_id = :targetUserId) AND status = 'pending'",
           { organizerId, targetUserId: target.userId },
         )
         .execute();
       await this.audit(manager, actor.id, organizerId, "membership.revoked", "membership", target.id, {
         role: target.role,
-        revokedFutureLeaderships: futureLeaderships.length,
+        revokedFutureLeaderships: revokeFutureLeaderships ? futureLeaderships.length : 0,
         revokedInvitations: revokedInvitations.affected ?? 0,
       });
       return { id: target.id, status: target.status, revokedAt: now.toISOString(), targetUserId: target.userId, organizerName: club.displayName };
@@ -597,14 +641,15 @@ export class ClubsService {
     }
   }
 
-  private async findFutureLeaderships(manager: EntityManager, userId: string): Promise<TripLeaderEntity[]> {
+  private async findFutureLeaderships(manager: EntityManager, organizerId: string, userId: string): Promise<TripLeaderEntity[]> {
     return manager.getRepository(TripLeaderEntity).createQueryBuilder("leader")
       .innerJoin("leader.personOrganizer", "person")
       .innerJoin(OrganizerMembershipEntity, "membership",
         "membership.organizerId = person.id AND membership.userId = :userId AND membership.role = 'owner' AND membership.status = 'active'",
         { userId })
       .innerJoin("leader.trip", "trip", "trip.startAt > :now", { now: new Date() })
-      .where("leader.status = 'active'")
+      .where("trip.organizerId = :organizerId", { organizerId })
+      .andWhere("leader.status = 'active' AND leader.canManage = true")
       .getMany();
   }
 

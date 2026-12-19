@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Repository } from "typeorm";
 
+import type { ImportSourceEntity } from "../../infrastructure/database/entities/import-source.entity.js";
 import type { OrganizerAliasEntity } from "../../infrastructure/database/entities/organizer-alias.entity.js";
 import type { OrganizerExternalIdentityEntity } from "../../infrastructure/database/entities/organizer-external-identity.entity.js";
 import type { OrganizerEntity } from "../../infrastructure/database/entities/organizer.entity.js";
@@ -13,7 +14,11 @@ const empty: ExtractedAttribution = {
   organizations: [], people: [], contacts: [], sourceUsage: "unknown",
 };
 const source = {
-  id: "source", cityId: "moscow", attributionMode: "mixed" as const, defaultOrganizerId: null,
+  id: "source", cityId: "moscow", title: "Канал города", attributionMode: "mixed" as const,
+  defaultOrganizerId: null, organizerId: "channel-profile", fallbackOrganizerId: null,
+};
+const channelProfile: Partial<OrganizerEntity> = {
+  id: "channel-profile", kind: "channel", displayName: "Канал города", telegramUsername: "citychannel",
 };
 const club = {
   name: "Клуб X", role: "organizer" as const, telegram: null, url: null,
@@ -30,7 +35,7 @@ function setup(input: {
   identities?: Partial<OrganizerExternalIdentityEntity>[];
   accounts?: Partial<TelegramAccountEntity>[];
 } = {}) {
-  const organizers = (input.organizers ?? []).map((item) => ({ ...item }));
+  const organizers = [{ ...channelProfile }, ...(input.organizers ?? []).map((item) => ({ ...item }))];
   const repository = <T extends { id?: string }>(items: Partial<T>[]) => ({
     find: vi.fn(async () => items),
     findOne: vi.fn(async ({ where }: { where: Record<string, unknown> }) =>
@@ -42,27 +47,42 @@ function setup(input: {
       if (!value.id) items.push(saved);
       return saved;
     }),
+    update: vi.fn(async () => ({ affected: 1 })),
   });
   const organizerRepository = repository(organizers);
   const userRepository = repository<UserEntity>([]);
+  const sourceRepository = repository<ImportSourceEntity>([{ ...source } as Partial<ImportSourceEntity>]);
+  sourceRepository.update.mockImplementation(async (...args: unknown[]) => {
+    Object.assign((await sourceRepository.find())[0]!, args[1]);
+    return { affected: 1 };
+  });
   const service = new ImportedOrganizerResolverService(
     organizerRepository as unknown as Repository<OrganizerEntity>,
     userRepository as unknown as Repository<UserEntity>,
     repository(input.aliases ?? []) as unknown as Repository<OrganizerAliasEntity>,
     repository(input.identities ?? []) as unknown as Repository<OrganizerExternalIdentityEntity>,
     repository(input.accounts ?? []) as unknown as Repository<TelegramAccountEntity>,
+    sourceRepository as unknown as Repository<ImportSourceEntity>,
   );
-  return { service, organizers, userRepository };
+  const created = () => organizers.filter((item) => item.id !== channelProfile.id);
+  return { service, organizers, created, userRepository, sourceRepository };
 }
 
 describe("ImportedOrganizerResolver golden import cases", () => {
+  it("reuses the same person for a named organizer without a handle", async () => {
+    const { service, created } = setup();
+    const result = await service.resolve(source, { ...empty, people: [{ ...leader, role: "organizer", telegram: null }] });
+    expect(result.leaderPersonOrganizerIds).toEqual([result.organizerId]);
+    expect(created()).toHaveLength(1);
+  });
+
   it("IMP-001 keeps a club and its leader as separate relations", async () => {
-    const { service, organizers } = setup();
+    const { service, created } = setup();
     const result = await service.resolve(source, { ...empty, organizations: [club], people: [leader] });
     expect(result.status).toBe("resolved");
     expect(result.leaders).toHaveLength(1);
     expect(result.leaderPersonOrganizerIds[0]).not.toBe(result.organizerId);
-    expect(organizers.map((item) => item.kind).sort()).toEqual(["club", "person"]);
+    expect(created().map((item) => item.kind).sort()).toEqual(["club", "person"]);
   });
 
   it("IMP-002 preserves every leader and only an organizer person is primary", async () => {
@@ -79,31 +99,37 @@ describe("ImportedOrganizerResolver golden import cases", () => {
     ["IMP-003", { ...leader, role: "contact" as const }],
     ["IMP-004", { ...leader, telegram: "signupbot", role: "registration" as const }],
   ])("%s does not turn a contact into an organizer", async (_id, person) => {
-    const { service, organizers } = setup();
+    const { service, created } = setup();
     const result = await service.resolve(source, { ...empty, people: [person], contacts: [{
       label: null, telegram: person.telegram, url: null, role: "questions", evidence: person.evidence,
     }] });
-    expect(result).toMatchObject({ status: "unknown", organizerId: null, leaders: [] });
-    expect(organizers).toHaveLength(0);
+    expect(result).toMatchObject({ status: "unknown", leaders: [] });
+    // The chain still fills an organizer, but it is the channel's club, never the contact.
+    expect(created()).toEqual([expect.objectContaining({ kind: "club", isClaimed: false })]);
+    expect(result.organizerId).toBe(created()[0]!.id);
   });
 
-  it("IMP-005 keeps a leader but does not infer organizer without explicit role", async () => {
+  it("IMP-005 makes the named leader the organizer when the post names nobody else", async () => {
     const { service } = setup();
     const result = await service.resolve(source, { ...empty, people: [leader, {
       ...leader, name: null, telegram: "signupbot", role: "registration",
     }] });
-    expect(result).toMatchObject({ status: "unknown", organizerId: null });
+    expect(result).toMatchObject({ status: "resolved" });
     expect(result.leaders).toHaveLength(1);
+    expect(result.organizerId).toBe(result.leaders[0]!.personOrganizerId);
+    expect(result.reasons).toContain("organizer_from_post_leader");
   });
 
   it.each([
     ["IMP-006", "repost" as const],
     ["IMP-007", "own_announcement" as const],
   ])("%s does not inherit an organizer from a mixed source", async (_id, sourceUsage) => {
-    const { service } = setup();
-    const result = await service.resolve({ ...source, defaultOrganizerId: "channel" },
+    const { service, created } = setup();
+    const result = await service.resolve({ ...source, defaultOrganizerId: "club-default" },
       { ...empty, sourceUsage });
-    expect(result).toMatchObject({ status: "unknown", organizerId: null });
+    expect(result.status).toBe("unknown");
+    expect(result.organizerId).not.toBe("club-default");
+    expect(result.organizerId).toBe(created()[0]!.id);
   });
 
   it("IMP-008 applies the configured own_club default", async () => {
@@ -127,7 +153,8 @@ describe("ImportedOrganizerResolver golden import cases", () => {
       { id: "b", kind: "club", displayName: "Клуб X", cityId: "moscow" },
     ] });
     const result = await service.resolve(source, { ...empty, organizations: [club] });
-    expect(result).toMatchObject({ status: "needs_review", organizerId: null });
+    expect(result.status).toBe("needs_review");
+    expect(["a", "b"]).not.toContain(result.organizerId);
     expect(result.candidates).toHaveLength(2);
   });
 
@@ -147,31 +174,33 @@ describe("ImportedOrganizerResolver golden import cases", () => {
     });
     const result = await service.resolve(source, { ...empty, organizations: [{ ...club, telegram: "newname" }] });
     expect(result.status).toBe("needs_review");
-    expect(result.organizerId).toBeNull();
+    expect(result.organizerId).not.toBe("a");
   });
 
-  it("IMP-013 creates a club only from explicit attribution, not channel fallback", async () => {
-    const { service, organizers } = setup();
+  it("IMP-013 creates a club from explicit attribution, not from the channel", async () => {
+    const { service, created } = setup();
     const result = await service.resolve(source, { ...empty, organizations: [club], sourceUsage: "repost" });
     expect(result.status).toBe("resolved");
-    expect(organizers).toEqual([expect.objectContaining({ kind: "club", displayName: "Клуб X" })]);
+    expect(created()).toEqual([expect.objectContaining({ kind: "club", displayName: "Клуб X" })]);
   });
 
   it("IMP-014 does not select among multiple clubs", async () => {
-    const { service, organizers } = setup();
+    const { service, created } = setup();
     const result = await service.resolve(source, { ...empty, organizations: [club,
       { ...club, name: "Клуб Y", role: "co_organizer" }] });
-    expect(result).toMatchObject({ status: "needs_review", organizerId: null });
-    expect(organizers).toHaveLength(0);
+    expect(result.status).toBe("needs_review");
+    expect(created()).toEqual([expect.objectContaining({ kind: "club", isClaimed: false })]);
+    expect(result.organizerId).toBe(created()[0]!.id);
   });
 
   it("IMP-015 ignores partner and mentioned clubs", async () => {
-    const { service, organizers } = setup();
+    const { service, created } = setup();
     const result = await service.resolve(source, { ...empty, organizations: [
       { ...club, role: "partner" }, { ...club, name: "Другой клуб", role: "mentioned" },
     ] });
-    expect(result).toMatchObject({ status: "unknown", organizerId: null });
-    expect(organizers).toHaveLength(0);
+    expect(result.status).toBe("unknown");
+    expect(created().map((item) => item.displayName)).not.toContain("Клуб X");
+    expect(result.organizerId).toBe(created()[0]!.id);
   });
 
   it("IMP-016 reuses a profile without creating a membership", async () => {
@@ -194,12 +223,58 @@ describe("ImportedOrganizerResolver golden import cases", () => {
   it("IMP-018 reuses an exact Telegram alias on repeated resolution", async () => {
     const { service, organizers } = setup();
     await service.resolve(source, { ...empty, people: [leader] });
-    const aliases = organizers.map((organizer) => ({
+    const aliases = organizers.filter((organizer) => organizer.telegramUsername).map((organizer) => ({
       organizerId: organizer.id!, kind: "telegram_username" as const,
       valueNormalized: normalizeName(organizer.telegramUsername!), validTo: null,
     }));
-    const repeated = setup({ organizers, aliases });
+    const repeated = setup({ organizers: organizers.slice(1), aliases });
     await repeated.service.resolve(source, { ...empty, people: [leader] });
-    expect(repeated.organizers).toHaveLength(1);
+    expect(repeated.created()).toHaveLength(1);
+  });
+
+  it("IMP-025 takes the primary leader when several are named and no organizer is", async () => {
+    const { service } = setup();
+    const result = await service.resolve(source, { ...empty, people: [
+      { ...leader, name: "Иван", telegram: "ivan" },
+      { ...leader, role: "organizer" },
+    ] });
+    expect(result.status).toBe("resolved");
+    expect(result.organizerId).toBe(
+      result.leaders.find((item) => item.isPrimary)!.personOrganizerId,
+    );
+  });
+
+  it("IMP-026 reuses one channel club candidate per source", async () => {
+    const { service, created, sourceRepository } = setup();
+    const first = await service.resolve(source, empty);
+    expect(first.status).toBe("unknown");
+    expect(created()).toHaveLength(1);
+    expect(sourceRepository.update).toHaveBeenCalledWith(
+      { id: source.id }, { fallbackOrganizerId: first.organizerId },
+    );
+    const second = await service.resolve(
+      source, empty,
+    );
+    expect(second.organizerId).toBe(first.organizerId);
+    expect(created()).toHaveLength(1);
+  });
+
+  it("IMP-028 never replaces an explicit but ambiguous club with a leader or the source", async () => {
+    const { service } = setup({
+      organizers: [
+        { id: "a", kind: "club", displayName: "Клуб X", cityId: "moscow" },
+        { id: "b", kind: "club", displayName: "Клуб X", cityId: "moscow" },
+      ],
+      accounts: [{ username: "anna", userId: "user" }],
+    });
+    const result = await service.resolve(
+      { ...source, attributionMode: "own_club", defaultOrganizerId: "club-default" },
+      { ...empty, organizations: [club], people: [leader], sourceUsage: "own_announcement" },
+    );
+    expect(result.status).toBe("needs_review");
+    expect(result.organizerId).not.toBe("club-default");
+    expect(result.leaders).toHaveLength(1);
+    expect(result.organizerId).not.toBe(result.leaders[0]!.personOrganizerId);
+    expect(result.reasons).toContain("ambiguous_attribution_channel_fallback");
   });
 });

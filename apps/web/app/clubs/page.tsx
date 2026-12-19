@@ -26,7 +26,7 @@ export default async function ClubsPage() {
       {clubs.length ? <div className={styles.grid}>{clubs.map((context) => <article className={styles.card} key={context.organizer.id}>
         <span className={styles.badge}>{roleLabels[context.membershipRole]}</span>
         <h2>{context.organizer.displayName}</h2>
-        <p className={styles.muted}>{context.organizer.archivedAt ? "Архивный клуб" : context.organizer.isVerified ? "Telegram-канал подтверждён" : "Канал не подтверждён"}</p>
+        <p className={styles.muted}>{context.organizer.archivedAt ? "Архивный клуб" : context.organizer.isVerified ? "Клуб подтверждён" : "Клуб не подтверждён"}</p>
         <div className={styles.actions}>
           <LinkButton href={`/clubs/${context.organizer.id}`} size="small">Открыть кабинет</LinkButton>
           <Link className={styles.link} href={`/organizers/${context.organizer.id}`}>Публичная страница</Link>

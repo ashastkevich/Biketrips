@@ -237,8 +237,16 @@ export function notificationText(job: NotificationJob, publicWebUrl: string): No
     case "trip_leader_revoked":
       return { subject: "Назначение ведущим отозвано", text: `Ваше назначение ведущим поездки «${tripTitle}» отозвано.` };
     case "claim_submitted":
+      if (job.payload.role === "trip_organizer") return {
+        subject: "Запрос доступа к клубу",
+        text: `В клуб «${organizerName}» поступил запрос на роль организатора поездок.\n${publicWebUrl}/clubs/${job.payload.organizerId}`,
+      };
       return { subject: "Новая заявка на профиль", text: `Поступила заявка на профиль «${organizerName}».\n${publicWebUrl}/admin/claims` };
     case "claim_approved":
+      if (job.payload.role === "trip_organizer") return {
+        subject: "Запрос одобрен",
+        text: `Вы организатор поездок клуба «${organizerName}».\n${publicWebUrl}/clubs/${job.payload.organizerId}`,
+      };
       return { subject: "Профиль подтверждён", text: `Заявка на профиль «${organizerName}» подтверждена.\n${publicWebUrl}/profile` };
     case "claim_rejected":
       return { subject: "Заявка отклонена", text: `Заявка на профиль «${organizerName}» отклонена. Причина доступна в личном кабинете.\n${publicWebUrl}/profile` };

@@ -43,7 +43,7 @@ describe("OrganizersService", () => {
     });
     await expect(service.updateBio("user-1", "   ")).resolves.toMatchObject({ bio: null });
     expect(organizersRepository.findOne).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { userId: "user-1" } }),
+      expect.objectContaining({ where: { userId: "user-1", kind: "person" } }),
     );
   });
 

@@ -14,7 +14,7 @@ import type {
   OrganizerClaimRequest,
   OrganizerClaimVerification,
 } from "@biketrips/domain";
-import { DataSource, IsNull, type EntityManager } from "typeorm";
+import { DataSource, IsNull, JsonContains, Not, type EntityManager } from "typeorm";
 
 import { ImportSourceEntity } from "../../infrastructure/database/entities/import-source.entity.js";
 import { OrganizerAliasEntity } from "../../infrastructure/database/entities/organizer-alias.entity.js";
@@ -56,6 +56,53 @@ export class OrganizerClaimsService {
     });
     await this.notifyAdmins(request);
     return this.serialize(request);
+  }
+
+  async listAccessRequests(id: string, actor: OrganizerAccessActor) {
+    return this.dataSource.transaction(async manager => {
+      if ((await this.activeOwner(manager, id))?.userId !== actor.id) throw new ForbiddenException();
+      const requests = await manager.find(OrganizerClaimRequestEntity, {
+        where: { organizerId: id, status: "pending" },
+        relations: { requester: true },
+        order: { createdAt: "ASC" },
+      });
+      return requests.filter(row => row.evidence.accessRequest === true).map(row => ({
+        id: row.id,
+        name: row.requester.name,
+        comment: typeof row.evidence.requestComment === "string" ? row.evidence.requestComment : "",
+      }));
+    });
+  }
+
+  async decideAccess(id: string, requestId: string, actor: OrganizerAccessActor, approve: boolean) {
+    const result = await this.dataSource.transaction(async manager => {
+      const club = await this.lockOrganizer(manager, id);
+      if (club.kind !== "club" || club.archivedAt || (await this.activeOwner(manager, id))?.userId !== actor.id) {
+        throw new ForbiddenException("Доступ выдаёт владелец активного клуба");
+      }
+      const request = await this.lockRequest(manager, requestId, { organizer: true });
+      if (request.organizerId !== id || request.evidence.accessRequest !== true) throw new NotFoundException();
+      if (request.status !== "pending") throw new ConflictException("Запрос уже обработан");
+      if (approve) {
+        const exists = await manager.exists(OrganizerMembershipEntity, {
+          where: { organizerId: id, userId: request.requesterUserId, status: "active" },
+        });
+        if (exists) throw new ConflictException("Пользователь уже в команде");
+        await manager.save(OrganizerMembershipEntity, {
+          organizerId: id, userId: request.requesterUserId, status: "active",
+          role: "trip_organizer", createdByUserId: actor.id,
+        });
+      }
+      request.status = approve ? "approved" : "rejected";
+      request.reviewedAt = new Date();
+      request.reviewedByUserId = actor.id;
+      request.decisionComment = approve ? "Вы получили роль организатора поездок" : "Владелец отклонил запрос";
+      await manager.save(request);
+      await this.audit(manager, actor.id, id, approve ? "access.approved" : "access.rejected", request.id, { role: "trip_organizer" });
+      return this.serialize(request);
+    });
+    await this.notifyRequester(result, approve ? "claim_approved" : "claim_rejected");
+    return result;
   }
 
   async listMine(actor: OrganizerAccessActor): Promise<OrganizerClaimRequest[]> {
@@ -208,7 +255,7 @@ export class OrganizerClaimsService {
 
   async listForAdmin(status?: ClaimStatus): Promise<AdminOrganizerClaimRequest[]> {
     const requests = await this.dataSource.getRepository(OrganizerClaimRequestEntity).find({
-      ...(status ? { where: { status } } : {}),
+      where: { ...(status ? { status } : {}), evidence: Not(JsonContains({ accessRequest: true })) },
       relations: { organizer: true, requester: true },
       order: { createdAt: "ASC" },
       take: 200,
@@ -226,6 +273,7 @@ export class OrganizerClaimsService {
     const result = await this.dataSource.transaction(async (manager) => {
       await consumeSensitiveActionToken(manager, reauthToken, actor.id);
       const request = await this.lockRequest(manager, id, { organizer: true });
+      if (request.evidence.accessRequest === true) throw new ConflictException("Запрос рассматривает владелец клуба");
       if (request.status !== "pending") throw new ConflictException("Состояние заявки уже изменилось");
       const organizer = await this.lockOrganizer(manager, request.organizerId);
       await this.approveAutomatic(manager, request, organizer, request.requesterUserId);
@@ -246,6 +294,7 @@ export class OrganizerClaimsService {
     if (!comment.trim()) throw new BadRequestException("Укажите причину отклонения");
     const result = await this.dataSource.transaction(async (manager) => {
       const request = await this.lockRequest(manager, id, { organizer: true });
+      if (request.evidence.accessRequest === true) throw new ConflictException("Запрос рассматривает владелец клуба");
       if (request.status !== "pending") throw new ConflictException("Состояние заявки уже изменилось");
       request.status = "rejected";
       request.reviewedAt = new Date();
@@ -315,7 +364,10 @@ export class OrganizerClaimsService {
   ): Promise<OrganizerClaimRequestEntity> {
     return this.dataSource.transaction(async (manager) => {
       const organizer = await this.lockOrganizer(manager, organizerId);
-      if (organizer.archivedAt) throw new ConflictException("Архивный профиль нельзя подтвердить");
+      await this.assertActiveProfile(manager, organizer);
+      if (evidence.accessRequest && await manager.exists(OrganizerMembershipEntity, {
+        where: { organizerId, userId: actor.id, status: "active" },
+      })) throw new ConflictException("Вы уже в команде клуба");
       if (!allowClaimed && await this.activeOwner(manager, organizerId)) {
         throw new ConflictException("Профиль уже подтверждён; отправьте запрос на доступ");
       }
@@ -340,6 +392,13 @@ export class OrganizerClaimsService {
     });
   }
 
+  private async assertActiveProfile(manager: EntityManager, organizer: OrganizerEntity) {
+    if (organizer.archivedAt || organizer.mergedIntoOrganizerId) throw new ConflictException("Профиль больше не активен");
+    if (organizer.kind === "club" && await manager.exists(ImportSourceEntity, { where: { fallbackOrganizerId: organizer.id } })) {
+      throw new ConflictException("Для подтверждения клуба сначала уточните организатора поездки");
+    }
+  }
+
   private async approveAutomatic(
     manager: EntityManager,
     request: OrganizerClaimRequestEntity,
@@ -347,6 +406,7 @@ export class OrganizerClaimsService {
     userId: string,
   ): Promise<void> {
     if (request.status !== "pending") throw new ConflictException("Состояние заявки уже изменилось");
+    await this.assertActiveProfile(manager, organizer);
     if (await this.activeOwner(manager, organizer.id)) throw new ConflictException("У профиля уже есть владелец");
     if (organizer.kind === "person") {
       const ownProfile = await manager.getRepository(OrganizerMembershipEntity).createQueryBuilder("membership")
@@ -522,7 +582,7 @@ export class OrganizerClaimsService {
 
   private async latestApprovedRequest(manager: EntityManager, organizerId: string): Promise<OrganizerClaimRequestEntity> {
     const request = await manager.findOne(OrganizerClaimRequestEntity, {
-      where: { organizerId, status: "approved" },
+      where: { organizerId, status: "approved", evidence: Not(JsonContains({ accessRequest: true })) },
       relations: { organizer: true },
       order: { reviewedAt: "DESC" },
     });
@@ -570,6 +630,17 @@ export class OrganizerClaimsService {
   private async notifyAdmins(request: OrganizerClaimRequestEntity): Promise<void> {
     if (!this.notifications) return;
     try {
+      if (request.evidence.accessRequest === true) {
+        const owner = await this.dataSource.getRepository(OrganizerMembershipEntity).findOneBy({
+          organizerId: request.organizerId, role: "owner", status: "active",
+        });
+        if (owner) await this.notifications.enqueueOrganizerEvent({
+          type: "claim_submitted", recipientUserIds: [owner.userId], critical: false,
+          organizerId: request.organizerId, organizerName: request.organizer.displayName,
+          role: "trip_organizer", deduplicationKey: `access:${request.id}`,
+        });
+        return;
+      }
       await this.notifications.enqueueOrganizerEventForAdmins({
         type: "claim_submitted",
         critical: false,
@@ -589,6 +660,7 @@ export class OrganizerClaimsService {
       await this.notifications.enqueueOrganizerEvent({
         type,
         recipientUserIds: [request.requesterUserId],
+        ...(request.evidence.accessRequest === true ? { role: "trip_organizer" } : {}),
         critical: true,
         organizerId: result.organizer.id,
         organizerName: result.organizer.displayName,

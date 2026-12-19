@@ -167,6 +167,22 @@ describe("trip serializers", () => {
     expect(detail.organizerId).toBeNull();
     expect(detail.sourceUrl).toBe("https://t.me/source/1");
   });
+
+  it("gives the source channel to moderators only, never to the public card", () => {
+    const trip = createTrip({
+      source: "telegram_import",
+      sourceUrl: "https://t.me/mskvelo/19663",
+      importSource: {
+        id: "source-1", handle: "mskvelo", title: "Москва Вело",
+      } as unknown as TripEntity["importSource"],
+    });
+
+    expect(serializeTripDetail(trip)).not.toHaveProperty("importSource");
+    expect(serializeTripDetail(trip, { includeImportSource: true }).importSource).toEqual({
+      handle: "mskvelo", title: "Москва Вело", url: "https://t.me/mskvelo",
+    });
+    expect(serializeTripDetail(createTrip(), { includeImportSource: true }).importSource).toBeNull();
+  });
 });
 
 function createTrip(input: Partial<TripEntity> = {}): TripEntity {

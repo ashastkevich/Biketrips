@@ -29,7 +29,7 @@ export function serializeOrganizerProfile(
     city: organizer.kind === "person" ? (organizer.user?.city?.name ?? null) : (organizer.city?.name ?? null),
     bio: organizer.bio,
     isVerified: organizer.isVerified,
-    isClaimable: !organizer.isClaimed && organizer.telegramUsername !== null,
+    isClaimable: !organizer.isClaimed && !organizer.archivedAt && organizer.kind !== "channel",
     organizingSince: organizer.createdAt.toISOString(),
     completedTripsCount: trips.completedTripsCount,
     upcomingTrips: trips.upcomingTrips.map((trip) => serializeTripSummary(trip)),

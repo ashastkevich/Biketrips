@@ -49,6 +49,17 @@ export class ImportSourceEntity {
   @Column({ name: "default_organizer_id", type: "uuid", nullable: true })
   defaultOrganizerId!: string | null;
 
+  /**
+   * Last step of the organizer chain (PRD 13.5): an unclaimed club standing for the channel
+   * itself. Created once per source, never verified and never given a membership.
+   */
+  @ManyToOne(() => OrganizerEntity, { nullable: true, onDelete: "SET NULL" })
+  @JoinColumn({ name: "fallback_organizer_id" })
+  fallbackOrganizer!: Relation<OrganizerEntity | null>;
+
+  @Column({ name: "fallback_organizer_id", type: "uuid", nullable: true })
+  fallbackOrganizerId!: string | null;
+
   @ManyToOne(() => CityEntity, { nullable: false })
   @JoinColumn({ name: "city_id" })
   city!: Relation<CityEntity>;

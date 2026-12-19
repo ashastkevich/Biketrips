@@ -13,6 +13,7 @@ import {
   getOrganizerContexts,
   getTrip,
   joinTrip,
+  previewTripSourceRevision,
   reviewTripSourceRevision,
   takeOverTrip,
   updateParticipantStatus,
@@ -178,8 +179,9 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
   const membership = organizerContexts.find((context) => context.organizer.id === trip.organizerId);
   const canTakeOver = trip.source === "telegram_import" && trip.managementMode === "platform" &&
     (currentUser?.role === "admin" || membership?.membershipRole === "owner" || membership?.membershipRole === "admin");
-  const canReviewSource = isOrganizer && trip.managementMode === "organizer" &&
-    trip.sourceSyncMode === "compare" && trip.hasSourceRevision;
+  const canReviewSource = isOrganizer && trip.hasSourceRevision &&
+    (currentUser?.role === "admin" || (trip.managementMode === "organizer" && trip.sourceSyncMode === "compare"));
+  const proposal = canReviewSource ? await previewTripSourceRevision(tripId) : null;
   const hasParticipantLimit = trip.capacity !== null;
   const placesLeft = Math.max((trip.capacity ?? 0) - trip.confirmedParticipants, 0);
   const waitlist = hasParticipantLimit && placesLeft === 0;
@@ -290,7 +292,7 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
     const apply = formData.get("apply") === "true";
     let destination = `/trips/${tripId}?sourceReviewed=${apply ? "applied" : "dismissed"}`;
     try {
-      await reviewTripSourceRevision(tripId, apply);
+      await reviewTripSourceRevision(tripId, apply, String(formData.get("version") ?? ""));
       revalidatePath("/", "layout");
     } catch (error) {
       destination = `/trips/${tripId}?sourceError=${encodeURIComponent(error instanceof Error ? error.message : "Не удалось обработать версию источника")}`;
@@ -332,15 +334,37 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
         ) : null}
         {hasFlag(query.takenOver) ? <Alert title="Управление передано клубу" tone="success">Теперь доступна проверка новых версий из источника.</Alert> : null}
         {query.takeoverError ? <Alert title="Не удалось взять управление" tone="danger">{readQueryValue(query.takeoverError)}</Alert> : null}
-        {canReviewSource ? (
-          <Alert title="Есть новая версия из источника" tone="warning">
-            <p>Сравните её с исходным постом. Применение обновит карточку поездки; отклонение сохранит текущую версию.</p>
+        {proposal ? (
+          <Alert title={proposal.kind === "cancellation" ? "В источнике поездку отменили" : "Анонс изменился"} tone="warning">
+            {proposal.kind === "cancellation" ? (
+              <p>Подтверждение отменит поездку на сайте и отправит уведомление участникам.</p>
+            ) : proposal.kind === "unrecognized" ? (
+              <p>Анонс удалён или не распознан. Проверьте исходный пост перед решением.</p>
+            ) : (
+              <>
+                <p>Организатор, ведущие и ссылка на запись сохранятся. Время указано по Москве.</p>
+                {proposal.changes.map(change => {
+                  const show = (value: string | null) => change.field === "startAt" && value
+                    ? new Date(value).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })
+                    : value || "Не указано";
+                  return <details key={change.field} open={change.field !== "description"} style={{ overflowWrap: "anywhere" }}>
+                    <summary>{change.label}</summary>
+                    <p><strong>Сейчас</strong> · {show(change.before)}</p>
+                    <p><strong>В источнике</strong> · {show(change.after)}</p>
+                  </details>;
+                })}
+              </>
+            )}
+            {!proposal.canApply && proposal.kind !== "unrecognized" ? <p>Нет изменений, которые можно применить автоматически.</p> : null}
             <form action={reviewSourceAction}>
-              <Button name="apply" value="true" type="submit">Применить версию источника</Button>{" "}
-              <Button name="apply" value="false" type="submit" tone="secondary">Отклонить версию</Button>
+              <input type="hidden" name="version" value={proposal.version} />
+              {proposal.canApply ? <Button name="apply" value="true" type="submit">
+                {proposal.kind === "cancellation" ? "Подтвердить отмену поездки" : "Применить изменения"}
+              </Button> : null}{" "}
+              <Button name="apply" value="false" type="submit" tone="secondary">Оставить текущую версию</Button>
             </form>
           </Alert>
-        ) : null}
+        ) : canReviewSource ? <Alert title="Не удалось загрузить изменения" tone="warning">Обновите страницу для повторной проверки.</Alert> : null}
         {query.sourceReviewed ? <Alert title="Версия источника обработана" tone="success">Решение сохранено.</Alert> : null}
         {query.sourceError ? <Alert title="Не удалось обработать версию" tone="danger">{readQueryValue(query.sourceError)}</Alert> : null}
         {hasFlag(query.joined) && myParticipation ? (

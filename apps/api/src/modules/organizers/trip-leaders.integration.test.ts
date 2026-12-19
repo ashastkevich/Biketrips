@@ -139,6 +139,27 @@ describeDatabase("TripLeadersService PostgreSQL integration", () => {
     expect(await dataSource.getRepository(AuditEventEntity).countBy({ action: "trip_leader.accepted" })).toBe(1);
   });
 
+  it("limits withdrawal to management of the selected club and preserves public credits", async () => {
+    const owner = actor((await user("Two clubs")).id);
+    const member = actor((await user("Shared leader")).id);
+    const a = await clubs.createClub(owner, { displayName: "First" });
+    const b = await clubs.createClub(owner, { displayName: "Second" });
+    const invite = await clubs.createInvitation(a.organizer.id, owner, { role: "trip_organizer", userId: member.id });
+    await clubs.acceptInvitation(invite.token, member);
+    const first = await trip(a.organizer.id, owner.id);
+    const second = await trip(b.organizer.id, owner.id);
+    for (const ride of [first, second]) {
+      const offer = await leaders.invite(ride.id, owner, { userId: member.id });
+      await leaders.accept(offer.token, member);
+    }
+    const membership = await dataSource.getRepository(OrganizerMembershipEntity)
+      .findOneByOrFail({ organizerId: a.organizer.id, userId: member.id });
+    await clubs.revokeMembership(a.organizer.id, membership.id, owner, true);
+    expect((await access.getTripAccess(first, member)).canEditTrip).toBe(false);
+    expect((await access.getTripAccess(second, member)).canEditTrip).toBe(true);
+    expect(await leaders.list(first.id, null)).toHaveLength(1);
+  });
+
   it("keeps concurrent leader acceptance idempotent and prevents standalone leaders from inviting", async () => {
     const owner = await user("Race owner");
     const invited = await user("Race leader");

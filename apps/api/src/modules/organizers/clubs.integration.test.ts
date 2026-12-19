@@ -176,6 +176,27 @@ describeDatabase("ClubsService PostgreSQL integration", () => {
       .rejects.toMatchObject({ status: 403 });
   });
 
+  it("requires acceptance for promotion and permits only the owner to demote or cancel it", async () => {
+    const owner = actor((await createUser("Owner")).id);
+    const rider = actor((await createUser("Rider")).id);
+    const id = (await service.createClub(owner, { displayName: "Team" })).organizer.id;
+    const join = await service.createInvitation(id, owner, { role: "trip_organizer", userId: rider.id });
+    await service.acceptInvitation(join.token, rider);
+    const member = (await service.listMembers(id, owner)).find(item => item.user.id === rider.id)!;
+    const offer = { role: "admin" as const, userId: rider.id };
+    const cancelled = await service.createInvitation(id, owner, offer);
+    expect(await service.pendingInvitations(id, owner)).toMatchObject([{ recipient: "Rider", role: "admin" }]);
+    await service.revokeInvitation(cancelled.id, owner);
+    await expect(service.acceptInvitation(cancelled.token, rider)).rejects.toMatchObject({ status: 410 });
+    const upgrade = await service.createInvitation(id, owner, offer);
+    await expect(service.listMembers(id, rider)).rejects.toMatchObject({ status: 403 });
+    await service.acceptInvitation(upgrade.token, rider);
+    expect(await service.pendingInvitations(id, rider)).toEqual([]);
+    await expect(service.demoteAdmin(id, member.id, rider)).rejects.toMatchObject({ status: 403 });
+    await service.demoteAdmin(id, member.id, owner);
+    expect(await service.listMembers(id, owner)).toContainEqual(expect.objectContaining({ id: member.id, role: "trip_organizer" }));
+  });
+
   it("stops invitations issued by a revoked member", async () => {
     const owner = await createUser("Revoke owner");
     const admin = await createUser("Revoke admin");

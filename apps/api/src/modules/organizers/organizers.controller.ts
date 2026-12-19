@@ -38,9 +38,10 @@ export class OrganizersController {
   }
 
   private async toProfile(organizer: OrganizerEntity): Promise<OrganizerProfile> {
-    return serializeOrganizerProfile(
-      organizer,
-      await this.organizersService.listPublicTrips(organizer.id),
-    );
+    const [trips, options] = await Promise.all([
+      this.organizersService.listPublicTrips(organizer.id),
+      this.organizersService.claimOptions(organizer),
+    ]);
+    return { ...serializeOrganizerProfile(organizer, trips), ...options };
   }
 }

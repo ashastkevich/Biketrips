@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { InjectDataSource } from "@nestjs/typeorm";
 import { DataSource, In, IsNull } from "typeorm";
 
+import { refreshImportedLeaders } from "./imported-leader-snapshot.js";
 import { AuditService } from "../audit/audit.service.js";
 import { consumeSensitiveActionToken } from "../auth/sensitive-action.js";
 import { ImportSourceEntity } from "../../infrastructure/database/entities/import-source.entity.js";
@@ -27,7 +28,7 @@ export class OrganizerMergesService {
       // Stable order prevents deadlocks when two admins choose opposite directions.
       const [firstId, secondId] = [sourceId, targetId].sort();
       const locked = await manager.getRepository(OrganizerEntity).find({
-        where: { id: In([firstId, secondId]) }, lock: { mode: "pessimistic_write" },
+        where: { id: In([firstId, secondId]) }, order: { id: "ASC" }, lock: { mode: "pessimistic_write" },
       });
       const source = locked.find((item) => item.id === sourceId);
       const target = locked.find((item) => item.id === targetId);
@@ -38,13 +39,31 @@ export class OrganizerMergesService {
       if (source.mergedIntoOrganizerId || target.mergedIntoOrganizerId) {
         throw new ConflictException("Один из профилей уже объединён");
       }
-      if (target.archivedAt) throw new ConflictException("Целевой профиль архивирован");
+      if (source.archivedAt || target.archivedAt || source.isClaimed) {
+        throw new ConflictException("Объединять можно только активный дубль без владельца");
+      }
+      if (await manager.exists(ImportSourceEntity, { where: { fallbackOrganizerId: In([sourceId, targetId]) } })) {
+        throw new ConflictException("Технический профиль канала нельзя объединять");
+      }
+      if (await manager.exists(TripEntity, { where: { organizerId: sourceId, managementMode: "organizer" } })) {
+        throw new ConflictException("Сначала разберите поездки под управлением команды");
+      }
+      if (await manager.exists(OrganizerClaimRequestEntity, { where: { organizerId: sourceId, status: "pending" } })) {
+        throw new ConflictException("Сначала рассмотрите заявки на исходный профиль");
+      }
       if (await manager.exists(OrganizerMembershipEntity, { where: { organizerId: sourceId, status: "active" } })) {
         throw new ConflictException("Сначала отзовите активные роли исходного профиля; доступ при merge не переносится");
       }
-      if (await manager.exists(TripLeaderEntity, { where: { personOrganizerId: sourceId, status: In(["active", "pending"]) } })) {
-        throw new ConflictException("Сначала отзовите активные и ожидающие назначения ведущего исходного профиля");
+      const credits = await manager.find(TripLeaderEntity, {
+        where: { personOrganizerId: sourceId, status: In(["active", "pending"]) },
+        lock: { mode: "pessimistic_write" },
+      });
+      if (credits.some(row => row.status !== "active" || row.canManage || !row.isPublic || row.source === "native")) {
+        throw new ConflictException("Сначала разберите приглашения и назначения с правами управления");
       }
+      if (credits.length && await manager.exists(TripLeaderEntity, {
+        where: { personOrganizerId: targetId, tripId: In(credits.map(row => row.tripId)), status: In(["active", "pending"]) },
+      })) throw new ConflictException("Оба профиля указаны в одной поездке. Проверьте её ведущих.");
       const [identities, aliases] = await Promise.all([
         manager.find(OrganizerExternalIdentityEntity, { where: [{ organizerId: sourceId }, { organizerId: targetId }] }),
         manager.find(OrganizerAliasEntity, { where: [{ organizerId: sourceId, validTo: IsNull() }, { organizerId: targetId, validTo: IsNull() }] }),
@@ -59,13 +78,19 @@ export class OrganizerMergesService {
       }
 
       const now = new Date();
+      if (credits.length) await manager.update(TripLeaderEntity, { id: In(credits.map(row => row.id)) }, { personOrganizerId: targetId });
+      for (const credit of credits) await refreshImportedLeaders(manager, credit.tripId);
+      await manager.query(`UPDATE imported_posts p
+        SET organizer_resolution = jsonb_set(p.organizer_resolution, '{organizerId}', to_jsonb($2::text)), updated_at = now()
+        FROM trips t WHERE t.id=p.trip_id AND t.organizer_id=$1::uuid
+          AND p.organizer_resolution->>'organizerId'=$1::text`, [sourceId, targetId]);
       await manager.update(TripEntity, { organizerId: sourceId }, { organizerId: targetId });
       await manager.update(TripEntity, { importedOrganizerId: sourceId }, { importedOrganizerId: targetId });
       await manager.update(ImportSourceEntity, { organizerId: sourceId }, { organizerId: targetId });
       await manager.update(ImportSourceEntity, { defaultOrganizerId: sourceId }, { defaultOrganizerId: targetId });
       await manager.update(OrganizerAliasEntity, { organizerId: sourceId }, { organizerId: targetId });
       await manager.update(OrganizerExternalIdentityEntity, { organizerId: sourceId }, { organizerId: targetId });
-      await manager.update(OrganizerClaimRequestEntity, { organizerId: sourceId }, { organizerId: targetId });
+      // Completed decisions stay on the original profile for audit history.
       await manager.update(OrganizerInvitationEntity, { organizerId: sourceId, status: "pending" }, {
         status: "revoked", revokedAt: now, revokedByUserId: actor.id,
       });

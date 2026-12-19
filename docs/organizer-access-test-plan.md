@@ -84,7 +84,7 @@ E2E использует отдельную БД `biketrips_e2e`, production-с�
 | T2 | Нативная поездка Club A, где `U_LEADER` активный `can_manage=true` |
 | T3 | Импортированная поездка Club A, `management_mode=platform` |
 | T4 | Импортированная поездка Club A после takeover, `source_sync_mode=compare` |
-| T5 | Импортированная поездка с `organizer=null`, `attribution_status=unknown` |
+| T5 | Импортированная поездка с клубом-кандидатом канала по цепочке §13.5, `attribution_status=unknown` |
 | T6 | Поездка Club B для проверки подмены идентификаторов |
 | T7 | Личная поездка Person P |
 
@@ -181,8 +181,7 @@ E2E использует отдельную БД `biketrips_e2e`, production-с�
 - person не может быть сохранён с клубной ролью admin/trip_organizer;
 - `trip_leaders.person_organizer_id` не может указывать на club;
 - native trip после contract требует organizer и creator;
-- imported trip после contract требует import source;
-- `organizer=null` допустим только для разрешённого imported случая.
+- imported trip после contract требует и import source, и организатора: пустой `organizer_id` не допускается, неподтверждённая атрибуция выражается статусом, а не пустым полем.
 
 Каждое ограничение проверяется прямым SQL/TypeORM save, а не только через DTO.
 
@@ -355,9 +354,9 @@ LLM extraction и deterministic resolver тестируются раздельн
 | --- | --- | --- |
 | IMP-001 | «Клуб X, ведёт Анна» | Club X — organizer; Анна — person leader; обе связи сохранены |
 | IMP-002 | Несколько ведущих | Все сохранены; primary только при явном признаке |
-| IMP-003 | Только «Вопросы @ivan» | Organizer unknown; Ivan contact; membership нет |
-| IMP-004 | Только «Запись @bot» | Organizer unknown; bot registration contact |
-| IMP-005 | «Ведёт Анна, запись @bot» | Анна leader и, при подтверждающем контексте, person organizer; bot не organizer |
+| IMP-003 | Только «Вопросы @ivan» | Атрибуция `unknown`; организатор — клуб-кандидат канала по §13.5; Ivan contact; membership нет |
+| IMP-004 | Только «Запись @bot» | Атрибуция `unknown`; организатор — по §13.5, не bot; bot registration contact |
+| IMP-005 | «Ведёт Анна, запись @bot» | Анна leader и person organizer по цепочке §13.5, шаг 4; bot не organizer |
 | IMP-006 | Репост клуба X агрегатором | Источник агрегатор; X organizer только при явной атрибуции |
 | IMP-007 | Агрегатор пишет «мы едем» | Нет наследования организатора от источника |
 | IMP-008 | Verified `own_club`, собственный анонс | Разрешено проверенное default rule |
@@ -374,7 +373,11 @@ LLM extraction и deterministic resolver тестируются раздельн
 | IMP-019 | Изменение поста до takeover | Сохраняется текущее automatic behavior |
 | IMP-020 | Изменение поста после takeover | Compare/locked; ручные поля не перезаписываются |
 | IMP-021 | Отмена в источнике после takeover | Предупреждение/задача, нет молчаливой клубной отмены без правила |
-| IMP-022 | Неизвестный организатор | Поездка сохраняется с source и `organizer=null` |
+| IMP-022 | Организатор в посте не назван | Поездка сохраняется с source и заполненным организатором по цепочке §13.5; статус атрибуции `unknown` |
+| IMP-025 | Названы только ведущие | Организатор — первый ведущий (primary при явном признаке), остальные ведущие сохранены |
+| IMP-026 | Ничего не названо, источник без правила | Организатор — unclaimed club-кандидат канала; профиль один на источник и переиспользуется |
+| IMP-027 | Takeover при неподтверждённой атрибуции | Отказ до подтверждения, несмотря на заполненного организатора |
+| IMP-029 | Ручная правка действующих лиц в модерации | Организатор, ведущие и ссылка записи меняются; профиль создаётся при необходимости; атрибуция `resolved`; поездка в `compare`, последующая правка поста не перезаписывает ручное; назначение вне разбора поста не теряется |
 | IMP-023 | Старая saved extraction | Adapter сохраняет чтение на переходный релиз |
 | IMP-024 | Ошибка resolver после extraction | Поездка/post не теряются; attribution можно повторить |
 
@@ -385,7 +388,8 @@ LLM extraction и deterministic resolver тестируются раздельн
 - `can_manage=true` у импортированного person не появился;
 - источник и `source_url` сохранены;
 - contact/registration не превратились в organizer без отдельной evidence;
-- публичный serializer не подставляет канал вместо unknown organizer;
+- `organizer_id` заполнен у каждой импортированной поездки, при этом fallback-профиль остался unclaimed и без memberships;
+- публичный serializer показывает профиль, выбранный цепочкой, с признаком неподтверждённой атрибуции и не выдаёт источник анонса за организатора;
 - resolution содержит reasons, candidates и algorithm version;
 - manual review сохраняет reviewer и время.
 
@@ -416,7 +420,9 @@ LLM extraction и deterministic resolver тестируются раздельн
 | MIG-005 | Imported backfill | Source восстановлен через `imported_posts.trip_id → source_id`, не угадыванием URL |
 | MIG-006 | Person import | Person становится public organizer и non-managing leader |
 | MIG-007 | Club import | Club organizer сохранён; ведущие восстановлены только из реальных данных |
-| MIG-008 | Channel/null import | Нет массового превращения каналов в клубы; неоднозначность review/unknown |
+| MIG-008 | Channel/null import | Клуб-кандидат канала создаётся один на источник, unclaimed и без членств; подтверждённая атрибуция и takeover не перезаписаны; статус остаётся review/unknown |
+| MIG-018 | Пустой организатор | Цепочка: ведущий → правило источника → кандидат канала; поездка без единого источника остаётся пустой; down снимает только свои кандидаты |
+| MIG-019 | Организатор — legacy-канал | Поездка уходит на цепочку, клубные поездки не тронуты, кандидат назван по названию канала, сам профиль канала сохраняется как источник |
 | MIG-009 | Повторный backfill | Идемпотентность либо безопасная остановка без дублей |
 | MIG-010 | Reconciliation | Counts и checksums/выборочные записи совпадают по заранее заданным правилам |
 | MIG-011 | Switch | API и web читают новые связи; compatibility field сохраняет старые клиенты |

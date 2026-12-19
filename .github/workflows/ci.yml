@@ -2,13 +2,22 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches:
-      - main
+  workflow_call:
 
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: local_ci
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_ADMIN_URL: postgres://postgres:local_ci@127.0.0.1:5432/postgres
+      E2E_DATABASE_URL: postgres://postgres:local_ci@127.0.0.1:5432/biketrips_e2e
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -30,3 +39,8 @@ jobs:
 
       - name: Test
         run: npm test
+
+      - run: npm run test:migration:organizer-access
+      - run: npm run build
+      - run: PLAYWRIGHT_BROWSERS_PATH=node_modules/.cache/ms-playwright npx playwright install --with-deps chromium
+      - run: npm run test:e2e

@@ -83,13 +83,15 @@ describe("getTripJsonLd", () => {
     expect(event).not.toHaveProperty("maximumAttendeeCapacity");
   });
 
-  it("names the club an imported post credits rather than the channel", () => {
+  it("names the club the imported trip is attributed to, not the source channel", () => {
+    const club = { ...trip.organizer!, id: "club-1", displayName: "Велоклуб", kind: "club" as const };
     const [event] = getTripJsonLd(
       {
         ...trip,
         source: "telegram_import",
-        organizer: { ...trip.organizer!, id: "channel-1", displayName: "Канал", kind: "channel" },
-        importedOrganizer: { ...trip.organizer!, id: "club-1", displayName: "Велоклуб", kind: "club" },
+        organizer: club,
+        importedOrganizer: club,
+        importSource: { handle: "mskvelo", title: "Канал", url: "https://t.me/mskvelo" },
       },
       { description: "", image },
     );

@@ -1,6 +1,6 @@
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import type { OrganizerResolution, ResolutionCandidate } from "@biketrips/domain";
+import type { AttributionOption, AttributionOptionRef, OrganizerResolution, ResolutionCandidate } from "@biketrips/domain";
 import { IsNull, Repository } from "typeorm";
 
 import { ImportSourceEntity } from "../../infrastructure/database/entities/import-source.entity.js";
@@ -26,11 +26,12 @@ export class ImportedOrganizerResolverService {
     @InjectRepository(OrganizerExternalIdentityEntity)
     private readonly identities: Repository<OrganizerExternalIdentityEntity>,
     @InjectRepository(TelegramAccountEntity) private readonly accounts: Repository<TelegramAccountEntity>,
+    @InjectRepository(ImportSourceEntity) private readonly sources: Repository<ImportSourceEntity>,
   ) {}
 
   async resolve(
     source: Pick<ImportSourceEntity,
-      "id" | "cityId" | "attributionMode" | "defaultOrganizerId">,
+      "id" | "cityId" | "title" | "attributionMode" | "defaultOrganizerId" | "organizerId" | "fallbackOrganizerId">,
     attribution: ExtractedAttribution,
   ): Promise<OrganizerResolution> {
     const [organizers, aliases, identities, accounts] = await Promise.all([
@@ -104,8 +105,18 @@ export class ImportedOrganizerResolverService {
       const key = normalizeTelegramUsername(person.telegram) ?? normalizeName(person.name ?? "");
       if (!key || seenPeople.has(key)) continue;
       seenPeople.add(key);
-      const resolved = await this.resolvePerson(person, organizers, aliases, accounts);
+      const resolved = person === explicitPeople[0] && explicitPeople.length === 1 && !explicitOrganizations.length && organizerId
+        ? { id: organizerId }
+        : await this.resolvePerson(person, organizers, aliases, accounts);
       leaders.push({ personOrganizerId: resolved.id, isPrimary: person.role === "organizer" });
+    }
+
+    if (!organizerId) {
+      const filled = await this.fillOrganizerFromChain(source, leaders, reasons, {
+        hasExplicitAttribution: explicitOrganizations.length > 0 || explicitPeople.length > 0,
+      });
+      organizerId = filled.organizerId;
+      if (filled.confirmed) status = "resolved";
     }
 
     if (status === "needs_review") {
@@ -122,9 +133,216 @@ export class ImportedOrganizerResolverService {
     };
   }
 
+  /**
+   * PRD 13.5: every trip has an organizer. When the post names nobody we take the source's
+   * verified rule, then a named leader, then the channel's own club candidate. An explicit
+   * but ambiguous club/person is never overwritten by the source or by a leader: such a post
+   * goes straight to the channel candidate and stays in review.
+   */
+  private async fillOrganizerFromChain(
+    source: Pick<ImportSourceEntity,
+      "id" | "cityId" | "title" | "attributionMode" | "defaultOrganizerId" | "organizerId" | "fallbackOrganizerId">,
+    leaders: OrganizerResolution["leaders"],
+    reasons: string[],
+    context: { hasExplicitAttribution: boolean },
+  ): Promise<{ organizerId: string; confirmed: boolean }> {
+    if (!context.hasExplicitAttribution) {
+      const leader = leaders.find((item) => item.isPrimary) ?? leaders[0];
+      if (leader) {
+        reasons.push("organizer_from_post_leader");
+        return { organizerId: leader.personOrganizerId, confirmed: true };
+      }
+    }
+    reasons.push(context.hasExplicitAttribution
+      ? "ambiguous_attribution_channel_fallback"
+      : "no_explicit_organizer_channel_fallback");
+    return { organizerId: (await this.resolveChannelCandidate(source)).id, confirmed: false };
+  }
+
+  /** One unclaimed club per source, reused; it carries no owner, membership or verification. */
+  private async resolveChannelCandidate(
+    source: Pick<ImportSourceEntity, "id" | "cityId" | "title" | "organizerId" | "fallbackOrganizerId">,
+  ): Promise<OrganizerEntity> {
+    const fallbackId = source.fallbackOrganizerId ??
+      (await this.sources.findOne({ where: { id: source.id } }))?.fallbackOrganizerId;
+    if (fallbackId) {
+      const existing = await this.organizers.findOne({ where: { id: fallbackId } });
+      if (existing && !existing.archivedAt && !existing.isClaimed) return existing;
+    }
+    const channel = await this.organizers.findOne({ where: { id: source.organizerId } });
+    const candidate = await this.createPlaceholder({
+      kind: "club",
+      // The channel's own title reads better for riders than its @handle.
+      displayName: source.title?.trim() || channel?.displayName || "Канал-источник",
+      // The handle stays on the legacy channel profile; copying it here would merge the two.
+      telegramUsername: null,
+      cityId: source.cityId,
+    });
+    await this.sources.update({ id: source.id }, { fallbackOrganizerId: candidate.id });
+    return candidate;
+  }
+
+  /**
+   * Everything the post names, for the moderation editor. Read-only: it never creates a
+   * profile, it only reports which option already matches one the site knows.
+   */
+  async describeAttributionOptions(
+    attribution: ExtractedAttribution,
+    cityId: string | null = null,
+  ): Promise<AttributionOption[]> {
+    const [organizers, aliases, identities, accounts] = await Promise.all([
+      this.organizers.find({ where: { archivedAt: IsNull() } }),
+      this.aliases.find({ where: { validTo: IsNull() } }),
+      this.identities.find(),
+      this.accounts.find(),
+    ]);
+    const options: AttributionOption[] = [];
+    const seen = new Map<string, number>();
+    const push = (option: AttributionOption) => {
+      const key = `${option.kind}:${option.telegram ?? normalizeName(option.displayName)}`;
+      const existing = seen.get(key);
+      // The same person is often both a leader and a contact: keep the responsible role.
+      if (existing !== undefined) {
+        if (options[existing]!.isContact && !option.isContact) options[existing] = option;
+        return;
+      }
+      seen.set(key, options.length);
+      options.push(option);
+    };
+
+    attribution.organizations.forEach((organization, index) => {
+      const telegram = normalizeTelegramUsername(organization.telegram);
+      const matches = this.matchClub(organization, cityId, organizers, aliases, identities);
+      const ids = unique(matches.map((candidate) => candidate.organizerId));
+      push({
+        ref: `organization:${index}`,
+        kind: "club",
+        displayName: organization.name.trim(),
+        telegram,
+        role: organization.role,
+        isContact: !["organizer", "co_organizer"].includes(organization.role),
+        organizerId: ids.length === 1 ? ids[0]! : null,
+      });
+    });
+
+    attribution.people.forEach((person, index) => {
+      const telegram = normalizeTelegramUsername(person.telegram);
+      push({
+        ref: `person:${index}`,
+        kind: "person",
+        displayName: person.name?.trim() || (telegram ? `@${telegram}` : "Без имени"),
+        telegram,
+        role: person.role,
+        isContact: ["contact", "registration"].includes(person.role),
+        organizerId: this.findPersonProfile(person, organizers, aliases, accounts)?.id ?? null,
+      });
+    });
+
+    attribution.contacts.forEach((contact, index) => {
+      const telegram = normalizeTelegramUsername(contact.telegram);
+      const displayName = contact.label?.trim() || (telegram ? `@${telegram}` : contact.url) || "Контакт";
+      push({
+        ref: `contact:${index}`,
+        kind: "person",
+        displayName,
+        telegram,
+        role: contact.role,
+        isContact: true,
+        organizerId: telegram
+          ? (this.findPersonProfile({ name: contact.label, telegram, role: "contact" } as AttributionPerson,
+              organizers, aliases, accounts)?.id ?? null)
+          : null,
+      });
+    });
+
+    return options;
+  }
+
+  /** The profile a named person already has, or null. Never creates one. */
+  private findPersonProfile(
+    person: AttributionPerson,
+    organizers: OrganizerEntity[],
+    aliases: OrganizerAliasEntity[],
+    accounts: TelegramAccountEntity[],
+  ): OrganizerEntity | null {
+    const telegram = normalizeTelegramUsername(person.telegram);
+    const people = organizers.filter((organizer) => organizer.kind === "person");
+    const account = telegram
+      ? accounts.find((candidate) => candidate.username?.toLowerCase() === telegram)
+      : undefined;
+    if (account) {
+      const own = people.find((organizer) => organizer.userId === account.userId);
+      if (own) return own;
+    }
+    const byUsername = telegram
+      ? people.find((organizer) => organizer.telegramUsername === telegram)
+      : undefined;
+    if (byUsername) return byUsername;
+    const aliasValues = new Set([telegram, normalizeName(person.name ?? "")].filter(Boolean));
+    const aliasIds = unique(aliases.filter((alias) => aliasValues.has(alias.valueNormalized))
+      .map((alias) => alias.organizerId));
+    const aliasMatches = people.filter((organizer) => aliasIds.includes(organizer.id));
+    return aliasMatches.length === 1 ? aliasMatches[0]! : null;
+  }
+
+  /**
+   * The profile behind a moderator's explicit choice. Unlike automatic resolution this may
+   * create a profile for any named party, including a contact: the decision is a human's.
+   */
+  async profileForOption(
+    attribution: ExtractedAttribution,
+    ref: AttributionOptionRef,
+    cityId: string | null,
+  ): Promise<OrganizerEntity> {
+    const [group, rawIndex] = ref.split(":");
+    const index = Number(rawIndex);
+    if (group === "profile") {
+      const existing = await this.organizers.findOne({ where: { id: rawIndex! } });
+      if (!existing || existing.archivedAt || existing.kind === "channel") {
+        throw new BadRequestException("Unknown organizer profile");
+      }
+      return existing;
+    }
+    const [organizers, aliases, identities, accounts] = await Promise.all([
+      this.organizers.find({ where: { archivedAt: IsNull() } }),
+      this.aliases.find({ where: { validTo: IsNull() } }),
+      this.identities.find(),
+      this.accounts.find(),
+    ]);
+    if (group === "organization") {
+      const organization = attribution.organizations[index];
+      if (!organization) throw new BadRequestException("Unknown organization in the post");
+      const ids = unique(this.matchClub(organization, cityId, organizers, aliases, identities)
+        .map((candidate) => candidate.organizerId));
+      const existing = ids.length === 1
+        ? organizers.find((organizer) => organizer.id === ids[0])
+        : undefined;
+      if (existing) return existing;
+      return this.createPlaceholder({
+        kind: "club",
+        displayName: organization.name.trim(),
+        telegramUsername: normalizeTelegramUsername(organization.telegram),
+        cityId: cityId ?? undefined,
+      });
+    }
+    const person = group === "person"
+      ? attribution.people[index]
+      : group === "contact"
+        ? attribution.contacts[index] && {
+            name: attribution.contacts[index]!.label,
+            telegram: attribution.contacts[index]!.telegram,
+            role: "contact" as const,
+            evidence: attribution.contacts[index]!.evidence,
+            confidence: "high" as const,
+          }
+        : undefined;
+    if (!person) throw new BadRequestException("Unknown person in the post");
+    return this.resolvePerson(person, organizers, aliases, accounts);
+  }
+
   private matchClub(
     organization: AttributionOrganization,
-    cityId: string,
+    cityId: string | null,
     organizers: OrganizerEntity[],
     aliases: OrganizerAliasEntity[],
     identities: OrganizerExternalIdentityEntity[],
@@ -189,7 +407,7 @@ export class ImportedOrganizerResolverService {
       const existing = await this.organizers.findOne({
         where: { telegramUsername: profile.telegramUsername },
       });
-      if (existing?.kind === profile.kind) return existing;
+      if (existing?.kind === profile.kind && !existing.archivedAt && !existing.mergedIntoOrganizerId) return existing;
       if (existing) profile = { ...profile, telegramUsername: null };
     }
     // Placeholder users are an implementation detail of the legacy schema, not members.

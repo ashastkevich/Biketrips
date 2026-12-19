@@ -447,7 +447,7 @@ describe("TripsService", () => {
     const trip = await context.service.createImported(createImportedFields(), {
       importSourceId: "source-1",
       organizerId,
-      importedOrganizerId: null,
+      importedOrganizerId: organizerId,
       cityId,
       moderationComment: "Импорт из @MskVelo",
     });

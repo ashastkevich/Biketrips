@@ -1,5 +1,6 @@
 import type {
   AdminOrganizerClaimRequest,
+  SourceRevisionPreview,
   ClaimStatus,
   CreateParticipantInput,
   CreateTripInput,
@@ -12,9 +13,12 @@ import type {
   CreateClubInput,
   ImportedPostAttribution,
   ImportRunResult,
+  ImportRegistry,
+  RegistryReview,
   ImportSourceSummary,
   InvitationPreview,
   LeadingTrip,
+  ManualAttributionInput,
   OrganizerClaimRequest,
   OrganizerClaimVerification,
   OrganizerProfile,
@@ -146,8 +150,24 @@ export class BikeTripsApiClient {
     return this.post<TripDetail>(`/trips/${encodeURIComponent(id)}/take-over`, {}, true);
   }
 
-  async reviewTripSourceRevision(id: string, apply: boolean): Promise<{ id: string; tripId: string; applied: boolean }> {
-    return this.post(`/trips/${encodeURIComponent(id)}/source-sync/review`, { apply }, true);
+  async previewTripSourceRevision(id: string): Promise<SourceRevisionPreview> {
+    return this.get(`/trips/${encodeURIComponent(id)}/source-sync/review`, true);
+  }
+
+  async reviewTripSourceRevision(id: string, apply: boolean, version: string): Promise<{ id: string; tripId: string; applied: boolean }> {
+    return this.post(`/trips/${encodeURIComponent(id)}/source-sync/review`, { apply, version }, true);
+  }
+
+  async getImportRegistry(): Promise<ImportRegistry> {
+    return this.get("/admin/import-registry", true);
+  }
+
+  async getRegistryReview(id: string): Promise<RegistryReview> {
+    return this.get("/admin/import-registry/" + encodeURIComponent(id), true);
+  }
+
+  async mergeOrganizer(source: string, target: string, reauthToken: string): Promise<void> {
+    return this.post(`/admin/organizers/${encodeURIComponent(source)}/merge/${encodeURIComponent(target)}`, { reauthToken }, true);
   }
 
   async listTripsForModeration(): Promise<TripDetail[]> {
@@ -158,12 +178,15 @@ export class BikeTripsApiClient {
     return this.get<ImportSourceSummary[]>("/admin/imports", true);
   }
 
-  async listImportAttributions(sourceId: string): Promise<ImportedPostAttribution[]> {
-    return this.get<ImportedPostAttribution[]>(`/admin/imports/${encodeURIComponent(sourceId)}/attributions`, true);
-  }
-
   async reviewImportedPostAttribution(id: string, organizerId: string | null): Promise<ImportedPostAttribution> {
     return this.post<ImportedPostAttribution>(`/admin/imported-posts/${encodeURIComponent(id)}/attribution`, { organizerId }, true);
+  }
+
+  async applyManualTripAttribution(
+    id: string,
+    input: ManualAttributionInput,
+  ): Promise<{ tripId: string; organizerId: string | null; status: "resolved" | "unknown" | "needs_review" }> {
+    return this.post(`/admin/imported-posts/${encodeURIComponent(id)}/attribution/manual`, input, true);
   }
 
   async runImport(sourceId: string): Promise<ImportRunResult> {
@@ -315,6 +338,14 @@ export class BikeTripsApiClient {
     return this.get<ClubAuditEvent[]>(`/organizers/${encodeURIComponent(id)}/audit${suffix}`, true);
   }
 
+  async pendingClubInvitations(id: string) {
+    return this.get<Array<ClubInvitationPreview & { recipient: string }>>(`/organizers/${encodeURIComponent(id)}/invitations`, true);
+  }
+
+  async demoteAdmin(id: string, memberId: string) {
+    return this.post(`/organizers/${encodeURIComponent(id)}/members/${encodeURIComponent(memberId)}/demote`, {}, true);
+  }
+
   async createClubInvitation(
     id: string,
     input: ClubInvitationInput,
@@ -398,6 +429,14 @@ export class BikeTripsApiClient {
       { handle },
       true,
     );
+  }
+
+  async listAccessRequests(id: string) {
+    return this.get<Array<{ id: string; name: string; comment: string }>>(`/organizers/${encodeURIComponent(id)}/access-requests`, true);
+  }
+
+  async decideAccess(id: string, requestId: string, approve: boolean) {
+    return this.post<OrganizerClaimRequest>(`/organizers/${encodeURIComponent(id)}/access-requests/${encodeURIComponent(requestId)}/decision`, { approve }, true);
   }
 
   async requestOrganizerAccess(organizerId: string, comment?: string): Promise<OrganizerClaimRequest> {

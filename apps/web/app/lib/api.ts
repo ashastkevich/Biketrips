@@ -15,7 +15,7 @@ import type {
   UpdateTripLeaderInput,
   TripLeader,
   TripLeaderInvitationPreview,
-  ImportedPostAttribution,
+  ManualAttributionInput,
   ImportRunResult,
   ImportSourceSummary,
   LeadingTrip,
@@ -305,8 +305,28 @@ export async function takeOverTrip(tripId: string): Promise<TripDetail> {
   return (await createClient({ requireUserSession: true })).takeOverTrip(tripId);
 }
 
-export async function reviewTripSourceRevision(tripId: string, apply: boolean): Promise<void> {
-  await (await createClient({ requireUserSession: true })).reviewTripSourceRevision(tripId, apply);
+export async function previewTripSourceRevision(tripId: string) {
+  try {
+    return await (await createClient({ requireUserSession: true })).previewTripSourceRevision(tripId);
+  } catch {
+    return null;
+  }
+}
+
+export async function reviewTripSourceRevision(tripId: string, apply: boolean, version: string): Promise<void> {
+  await (await createClient({ requireUserSession: true })).reviewTripSourceRevision(tripId, apply, version);
+}
+
+export async function getImportRegistry() {
+  return (await createClient({ requireUserSession: true })).getImportRegistry();
+}
+
+export async function getRegistryReview(id: string) {
+  return (await createClient({ requireUserSession: true })).getRegistryReview(id);
+}
+
+export async function mergeOrganizer(source: string, target: string, token: string) {
+  await (await createClient({ requireUserSession: true })).mergeOrganizer(source, target, token);
 }
 
 export async function getTripsForModeration(): Promise<DataResult<TripDetail[]>> {
@@ -327,12 +347,11 @@ export async function getImportSources(): Promise<DataResult<ImportSourceSummary
   }
 }
 
-export async function getImportAttributions(sourceId: string): Promise<ImportedPostAttribution[]> {
-  return (await createClient({ requireUserSession: true })).listImportAttributions(sourceId);
-}
-
-export async function reviewImportedPostAttribution(id: string, organizerId: string | null): Promise<void> {
-  await (await createClient({ requireUserSession: true })).reviewImportedPostAttribution(id, organizerId);
+export async function applyManualTripAttribution(
+  id: string,
+  input: ManualAttributionInput,
+): Promise<void> {
+  await (await createClient({ requireUserSession: true })).applyManualTripAttribution(id, input);
 }
 
 export async function runImport(sourceId: string): Promise<ImportRunResult> {
@@ -364,7 +383,7 @@ export async function updateParticipantStatus(
 export const getOrganizerProfile = cache(
   async (organizerId: string): Promise<DataResult<OrganizerProfile | null>> => {
     try {
-      const client = createPublicClient(300, ["public-trips"]);
+      const client = createPublicClient(0);
       return { data: await client.getOrganizerProfile(organizerId), source: "api" };
     } catch (error) {
       if (error instanceof ApiClientError && error.status === 404) {
@@ -430,6 +449,18 @@ export async function getClubAudit(id: string, params: { limit?: number; offset?
   return (await createClient({ requireUserSession: true })).listClubAudit(id, params);
 }
 
+export async function pendingClubInvitations(id: string) {
+  return (await createClient({ requireUserSession: true })).pendingClubInvitations(id);
+}
+
+export async function demoteAdmin(id: string, memberId: string) {
+  return (await createClient({ requireUserSession: true })).demoteAdmin(id, memberId);
+}
+
+export async function withdrawInvitation(id: string) {
+  return (await createClient({ requireUserSession: true })).revokeInvitation(id);
+}
+
 export async function inviteClubMember(id: string, input: ClubInvitationInput): Promise<ClubInvitationPreview & { token: string }> {
   return (await createClient({ requireUserSession: true })).createClubInvitation(id, input);
 }
@@ -482,6 +513,14 @@ export async function createClaimRequest(id: string, comment?: string): Promise<
 
 export async function verifyTelegramClaim(id: string, handle?: string): Promise<OrganizerClaimVerification> {
   return (await createClient({ requireUserSession: true })).verifyTelegramClaim(id, handle);
+}
+
+export async function listAccessRequests(id: string) {
+  return (await createClient({ requireUserSession: true })).listAccessRequests(id);
+}
+
+export async function decideAccess(id: string, requestId: string, approve: boolean) {
+  return (await createClient({ requireUserSession: true })).decideAccess(id, requestId, approve);
 }
 
 export async function requestOrganizerAccess(id: string, comment?: string): Promise<OrganizerClaimRequest> {

@@ -232,7 +232,11 @@ export interface ImportedLeaderResolution {
 
 export interface OrganizerResolution {
   status: AttributionStatus;
-  organizerId: string | null;
+  /**
+   * Always set: the chain in PRD 13.5 ends at the source channel's own club candidate.
+   * `status` carries the doubt, not an empty organizer.
+   */
+  organizerId: string;
   leaderPersonOrganizerIds: string[];
   leaders: ImportedLeaderResolution[];
   candidates: ResolutionCandidate[];
@@ -448,8 +452,8 @@ export interface TripOrganizer {
   displayName: string;
   isVerified: boolean;
   /**
-   * "channel" is the Telegram channel imported trips came from; contactUrl links to it.
-   * "club" is a club an imported post names as the organizer.
+   * "channel" is legacy: imported trips are attributed to a club or a person, and the channel
+   * they came from is `TripDetail.importSource`, shown to admins only.
    */
   kind: "person" | "channel" | "club";
   contactUrl: string | null;
@@ -476,6 +480,8 @@ export interface OrganizerProfile {
    * by signing in with that Telegram account.
    */
   isClaimable: boolean;
+  accessUnavailable?: boolean;
+  canVerifyTelegram?: boolean;
   organizingSince: string;
   completedTripsCount: number;
   upcomingTrips: TripSummary[];
@@ -494,15 +500,113 @@ export interface TripViewerCapabilities {
   canExportParticipants: boolean;
 }
 
+/**
+ * The Telegram channel an imported announcement came from. Admin-only: riders get the post
+ * link, while the channel is never presented as the trip's organizer.
+ */
+export interface TripImportSource {
+  handle: string;
+  title: string;
+  url: string;
+}
+
+/**
+ * Where an option came from: a place inside the post's extraction ("person:2"), or a profile
+ * the trip already uses ("profile:<uuid>") so an untouched save never drops an assignment.
+ */
+export type AttributionOptionRef =
+  | `${"organization" | "person" | "contact"}:${number}`
+  | `profile:${string}`;
+
+/**
+ * One club, person or contact the post names. Contacts are offered too, but marked: the
+ * importer never promotes them on its own, a moderator may do it deliberately.
+ */
+export interface AttributionOption {
+  ref: AttributionOptionRef;
+  kind: "club" | "person";
+  displayName: string;
+  telegram: string | null;
+  role: string;
+  isContact: boolean;
+  /** The profile this option already matches, when the site knows it. */
+  organizerId: string | null;
+}
+
+/** Admin-only editor of an imported trip's acting parties, built from the post extraction. */
+export interface ImportRegistry {
+  trips: {
+    id: string;
+    title: string;
+    startAt: string;
+    status: TripStatus;
+    organizerId: string | null;
+    organizer: string | null;
+    leaders: string[];
+    attribution: AttributionStatus;
+    reasons: string[];
+    sourceUrl: string | null;
+    pending: boolean;
+    managed: boolean;
+    missingPost: boolean;
+  }[];
+  profiles: {
+    id: string;
+    name: string;
+    kind: "club" | "person";
+    claimed: boolean;
+    handle: string | null;
+    trips: number;
+    leads: number;
+    requests: number;
+    city: string | null;
+  }[];
+}
+
+export interface RegistryReview {
+  trip: TripDetail;
+  text: string | null;
+  reasons: string[];
+}
+
+export interface TripAttributionEditor {
+  version?: string;
+  postId: string;
+  status: AttributionStatus;
+  reviewedAt: string | null;
+  options: AttributionOption[];
+  registrationUrls: { url: string; label: string | null }[];
+}
+
+/** A moderator's correction of who the post actually names. Omitted fields stay as they are. */
+export interface ManualAttributionInput {
+  version?: string;
+  organizerRef?: AttributionOptionRef | null;
+  leaderRefs?: AttributionOptionRef[];
+  primaryLeaderRef?: AttributionOptionRef | null;
+  registrationUrl?: string | null;
+}
+
+export interface SourceRevisionPreview {
+  version: string;
+  kind: "trip" | "cancellation" | "unrecognized";
+  changes: { field: string; label: string; before: string | null; after: string | null }[];
+  canApply: boolean;
+}
+
 export interface TripDetail extends TripSummary {
   viewerCapabilities: TripViewerCapabilities;
   managementMode: TripManagementMode;
   sourceSyncMode: SourceSyncMode;
   hasSourceRevision: boolean;
+  /** Present only in the admin moderation queue. */
+  importSource?: TripImportSource | null;
+  /** Present only in the admin moderation queue, for imported trips with a parsed post. */
+  attributionEditor?: TripAttributionEditor | null;
   description: string;
   /**
-   * Who leads an imported ride, as named in the post; null when the post does not say.
-   * The trip's own organizer stays the channel it was imported from.
+   * Legacy mirror of `organizer`, kept until the contract migration. Both carry the profile
+   * the attribution chain picked (PRD 13.5); the source channel is `importSource`.
    */
   importedOrganizer: TripOrganizer | null;
   startLat: number | null;

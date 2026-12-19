@@ -1,4 +1,4 @@
-import type { TripSummary, TripViewerCapabilities } from "@biketrips/domain";
+import type { TripAttributionEditor, TripSummary, TripViewerCapabilities } from "@biketrips/domain";
 
 import type { OrganizerEntity } from "../../infrastructure/database/entities/organizer.entity.js";
 import type { TripEntity } from "../../infrastructure/database/entities/trip.entity.js";
@@ -129,6 +129,10 @@ export function serializeTripDetail(
     participantContacts?: ParticipantContactsAccess;
     /** Moderators check the imported organizer against the post's username. */
     includeOrganizerTelegram?: boolean;
+    /** Moderators need the source channel; riders only get the post link. */
+    includeImportSource?: boolean;
+    /** Prebuilt acting-parties editor; only the admin moderation queue passes it. */
+    attributionEditor?: TripAttributionEditor | null;
   } = {},
 ) {
   const routeGpxFile = trip.routeFiles?.[0] ?? null;
@@ -143,6 +147,18 @@ export function serializeTripDetail(
     managementMode: trip.managementMode ?? (trip.source === "native" ? "organizer" : "platform"),
     sourceSyncMode: trip.sourceSyncMode ?? "automatic",
     hasSourceRevision: Boolean(trip.importedPosts?.some((post) => post.sourceRevision)),
+    ...(options.attributionEditor ? { attributionEditor: options.attributionEditor } : {}),
+    ...(options.includeImportSource
+      ? {
+          importSource: trip.importSource
+            ? {
+                handle: trip.importSource.handle,
+                title: trip.importSource.title,
+                url: `https://t.me/${trip.importSource.handle}`,
+              }
+            : null,
+        }
+      : {}),
     description: trip.description,
     startLat: trip.startLat === null ? null : Number(trip.startLat),
     startLng: trip.startLng === null ? null : Number(trip.startLng),

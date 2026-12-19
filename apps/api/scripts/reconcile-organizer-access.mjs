@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import pg from "pg";
+import { organizerBaseline } from "./organizer-access-baseline.mjs";
 
 const connectionString =
   process.env.DATABASE_URL ?? "postgres://biketrips:biketrips@localhost:5432/biketrips";
@@ -28,7 +29,8 @@ function discrepancy(key, severity, reason, ids) {
 
 await client.connect();
 try {
-  await client.query("BEGIN READ ONLY");
+  await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  const integrity = await organizerBaseline(client);
   const organizers = await rows("SELECT count(*)::int AS count FROM organizers");
   const trips = await rows("SELECT count(*)::int AS count FROM trips");
   const importedPosts = await rows("SELECT count(*)::int AS count FROM imported_posts");
@@ -112,10 +114,8 @@ try {
     SELECT md5(COALESCE(string_agg(id::text || ':' || public_slug || ':' || COALESCE(source_url, ''), '|' ORDER BY id), '')) AS value
     FROM trips
   `);
-  // The attribution backfill leaves organizer_id NULL for imported trips with no known
-  // organizer. That is correct data, but the application build deployed before this
-  // migration dereferences trip.organizer unconditionally and returns 500 for those rows.
-  // Rolling the application back is therefore only safe with a NULL-tolerant build.
+  // Legacy code also derives edit permission from organizer.user_id.
+  // Non-null organizer IDs alone cannot establish rollback compatibility.
   const nullOrganizerTrips = await rows(`
     SELECT trip.id FROM trips trip
     WHERE trip.organizer_id IS NULL
@@ -141,6 +141,15 @@ try {
       ["no-baseline"],
     ));
   } else {
+    if (!baseline.ok) {
+      baselineDiscrepancies.push(discrepancy("preflight_failed", "blocker", "Resolve preflight blockers first", ["preflight"]));
+    }
+    for (const [field, value] of Object.entries(integrity)) {
+      if (baseline.integrity?.[field] !== value) {
+        baselineDiscrepancies.push(discrepancy("integrity_" + field, "blocker",
+          "Data changed or the baseline predates row checksums. Compare with a fresh preflight.", [field]));
+      }
+    }
     if (baseline.publicTripIdentityChecksum !== checksum[0].value) {
       baselineDiscrepancies.push(discrepancy(
         "public_identity_changed", "blocker",
@@ -160,7 +169,17 @@ try {
     }
   }
 
+  // These checks apply to the initial switch only, before pilot users start assigning roles.
+  const unexpectedAccess = baseline ? await rows(`
+    SELECT id FROM organizer_memberships WHERE status='active' AND role <> 'owner'
+    UNION ALL SELECT id FROM trip_leaders WHERE can_manage
+    UNION ALL SELECT id FROM trips WHERE source <> 'native' AND
+      (management_mode IS DISTINCT FROM 'platform' OR created_by_user_id IS NOT NULL)
+    UNION ALL SELECT id FROM trips WHERE source='native' AND management_mode IS DISTINCT FROM 'organizer'
+  `) : [];
   const discrepancies = [
+    discrepancy("unexpected_access", "blocker", "Unexpected access before pilot starts", unexpectedAccess.map(row => row.id)),
+    discrepancy("missing_organizer", "blocker", "Organizer chain did not complete", nullOrganizerTrips.map(row => row.id)),
     discrepancy("native_without_creator", "blocker", "Native trip has no creator", nativeWithoutCreator.map((row) => row.id)),
     discrepancy("imported_source_lost", "blocker", "Trip has exactly one known source that was not recorded", lostSingleSource.map((row) => row.id)),
     discrepancy("imported_source_ambiguous", "review", "Trip has no single source; attribution stays reviewable", ambiguousSource.map((row) => row.id)),
@@ -177,6 +196,7 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
+    integrity,
     ok: !discrepancies.some((item) => item.severity === "blocker"),
     counts: {
       organizers: organizers[0].count,
@@ -197,11 +217,9 @@ try {
     preservationCounts,
     baseline: { path: baselinePath, compared: Boolean(baseline) },
     rollbackCompatibility: {
-      appRollbackSafe: nullOrganizerTrips.length === 0,
+      appRollbackSafe: false,
       tripIdsWithoutOrganizer: nullOrganizerTrips.map((row) => row.id),
-      reason: nullOrganizerTrips.length === 0
-        ? "Every trip still has an organizer row, so the pre-migration application build can read all of them"
-        : "These trips have no organizer row; the pre-migration build dereferences trip.organizer and fails on them. Roll back only to a NULL-tolerant build, or restore the backup",
+      reason: "The legacy build derives edit access from a different relationship. Restore the matching snapshot and build together while writes are paused.",
     },
     discrepancies,
   };
@@ -216,12 +234,7 @@ try {
   await writeFile(outputPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
   console.log(JSON.stringify(report, null, 2));
   console.log(`Reconciliation report: ${outputPath}`);
-  if (!report.rollbackCompatibility.appRollbackSafe) {
-    console.warn(
-      `WARNING: ${report.rollbackCompatibility.tripIdsWithoutOrganizer.length} trip(s) have no organizer row. ` +
-      "An application rollback to the pre-migration build will fail on them; see the switch runbook.",
-    );
-  }
+  console.warn(report.rollbackCompatibility.reason);
   if (!report.ok) process.exitCode = 1;
 } finally {
   await client.end();

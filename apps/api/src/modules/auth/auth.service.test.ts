@@ -841,10 +841,14 @@ describe("AuthService recent reauthentication", () => {
     process.env.NODE_ENV = "development";
     process.env.JWT_SECRET = "test-secret";
     const { service, users } = createEmailAuthService();
-    users.push(createTestUser({ id: "user-reauth", name: "Owner" }));
+    users.push(createTestUser({ id: "user-reauth", name: "Owner", email: "owner@example.com", emailVerifiedAt: new Date() }));
     const accessToken = jwt.sign({ sub: "user-reauth", role: "user" }, "test-secret");
     const request = await service.requestEmailCode({ email: "owner@example.com" });
 
+    await expect(service.reauthenticateWithEmail(
+      { email: "other@example.com", code: request.devCode ?? "" },
+      `Bearer ${accessToken}`,
+    )).rejects.toThrow("Используйте подтверждённую почту");
     const result = await service.reauthenticateWithEmail(
       { email: "owner@example.com", code: request.devCode ?? "" },
       `Bearer ${accessToken}`,
@@ -860,7 +864,7 @@ describe("AuthService recent reauthentication", () => {
     process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME = "biketrips_bot";
     process.env.JWT_SECRET = "test-secret";
     const { service, users } = createTelegramAuthService();
-    users.push(createTestUser({ id: "user-reauth", name: "Owner" }));
+    users.push(createTestUser({ id: "user-reauth", name: "Owner", email: "owner@example.com", emailVerifiedAt: new Date() }));
     const accessToken = jwt.sign({ sub: "user-reauth", role: "user" }, "test-secret");
     const request = await service.requestTelegramLogin(`Bearer ${accessToken}`, "sensitive_action");
     await service.confirmTelegramLogin({

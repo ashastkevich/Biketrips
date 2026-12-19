@@ -1,9 +1,36 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Req, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
+import type { ManualAttributionInput } from "@biketrips/domain";
+import { IsArray, IsBoolean, IsOptional, IsString, Matches } from "class-validator";
 
 import { AdminGuard } from "../auth/access.guards.js";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard.js";
 import { TripImportsService } from "./trip-imports.service.js";
+
+const optionRefPattern = /^((organization|person|contact):\d+|profile:[0-9a-f-]{36})$/;
+
+class ManualAttributionDto implements ManualAttributionInput {
+  @IsString()
+  version!: string;
+
+  @IsOptional()
+  @Matches(optionRefPattern)
+  organizerRef?: ManualAttributionInput["organizerRef"];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  @Matches(optionRefPattern, { each: true })
+  leaderRefs?: ManualAttributionInput["leaderRefs"];
+
+  @IsOptional()
+  @Matches(optionRefPattern)
+  primaryLeaderRef?: ManualAttributionInput["primaryLeaderRef"];
+
+  @IsOptional()
+  @IsString()
+  registrationUrl?: string | null;
+}
 
 @ApiTags("admin")
 @Controller("admin/imports")
@@ -15,11 +42,6 @@ export class TripImportsController {
   @Get()
   listSources() {
     return this.tripImportsService.listSources();
-  }
-
-  @Get(":sourceId/attributions")
-  listAttributions(@Param("sourceId", ParseUUIDPipe) sourceId: string) {
-    return this.tripImportsService.listAttributions(sourceId);
   }
 
   /** Runs one source right away, regardless of TRIP_IMPORT_ENABLED. */
@@ -44,6 +66,24 @@ export class ImportedPostAttributionController {
   ) {
     return this.tripImportsService.reviewAttribution(id, body.organizerId ?? null, request.user.id);
   }
+
+  /** Corrects organizer, leaders and the sign-up link from the moderation queue. */
+  @Post(":id/attribution/manual")
+  applyManualAttribution(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() body: ManualAttributionDto,
+    @Req() request: { user: { id: string } },
+  ) {
+    return this.tripImportsService.applyManualAttribution(id, body, request.user.id);
+  }
+}
+
+class ReviewSourceDto {
+  @IsBoolean()
+  apply!: boolean;
+
+  @Matches(/^[0-9a-f]{64}$/)
+  version!: string;
 }
 
 @ApiTags("trips")
@@ -53,12 +93,20 @@ export class ImportedPostAttributionController {
 export class TripSourceRevisionController {
   constructor(@Inject(TripImportsService) private readonly tripImportsService: TripImportsService) {}
 
+  @Get(":id/source-sync/review")
+  previewSourceRevision(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Req() request: { user: { id: string; role: "user" | "admin" } },
+  ) {
+    return this.tripImportsService.previewSourceRevision(id, request.user);
+  }
+
   @Post(":id/source-sync/review")
   reviewSourceRevision(
     @Param("id", ParseUUIDPipe) id: string,
-    @Body() body: { apply: boolean },
+    @Body() body: ReviewSourceDto,
     @Req() request: { user: { id: string; role: "user" | "admin" } },
   ) {
-    return this.tripImportsService.reviewSourceRevision(id, body.apply === true, request.user);
+    return this.tripImportsService.reviewSourceRevision(id, body.apply, request.user, body.version);
   }
 }

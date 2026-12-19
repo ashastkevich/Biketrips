@@ -7,6 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appDataSource } from "./data-source.js";
 import { BackfillOrganizerOwnerMemberships1739600000000 } from "./migrations/1739600000000-BackfillOrganizerOwnerMemberships.js";
 import { BackfillOrganizerTripAttribution1739900000000 } from "./migrations/1739900000000-BackfillOrganizerTripAttribution.js";
+import { BackfillImportOrganizerChain1740400000000 } from "./migrations/1740400000000-BackfillImportOrganizerChain.js";
+import { ReplaceChannelOrganizerWithChain1740500000000 } from "./migrations/1740500000000-ReplaceChannelOrganizerWithChain.js";
 
 const adminUrlValue = process.env.TEST_DATABASE_ADMIN_URL;
 const describeDatabase = describe.skipIf(!adminUrlValue);
@@ -122,9 +124,9 @@ describeDatabase("Organizer attribution backfill", () => {
     const unknownTripId = await insertTrip(channelId, null, "unknown-ride");
     const ambiguousTripId = await insertTrip(channelId, clubId, "ambiguous-ride");
     await insertPost(sourceId, personTripId, 1);
-    await insertPost(sourceId, clubTripId, 2, { leaderUsernames: ["@real_leader"] });
+    await insertPost(sourceId, clubTripId, 2, { trip: { leaderUsernames: ["@real_leader"] } });
     await insertPost(sourceId, channelTripId, 3);
-    await insertPost(sourceId, unknownTripId, 4);
+    await insertPost(sourceId, unknownTripId, 4, { trip: { leaderUsernames: ["@real_leader"] } });
     await insertPost(sourceId, ambiguousTripId, 5);
     await insertPost(secondSourceId, ambiguousTripId, 6);
     await dataSource.destroy();
@@ -132,7 +134,8 @@ describeDatabase("Organizer attribution backfill", () => {
     await openDataSource(1739800000000);
     await dataSource.query(`UPDATE import_sources SET external_id = '-100123' WHERE id = $1`, [sourceId]);
     await dataSource.destroy();
-    await openDataSource();
+    // Stop before the organizer chain backfill: this case is about the attribution switch only.
+    await openDataSource(1740300000000);
 
     const trips = (await dataSource.query(
       `SELECT id, public_slug, organizer_id, imported_organizer_id, created_by_user_id,
@@ -157,6 +160,7 @@ describeDatabase("Organizer attribution backfill", () => {
     });
     expect(byId.get(clubTripId)).toMatchObject({ organizer_id: clubId, import_source_id: sourceId });
     expect(byId.get(channelTripId)).toMatchObject({ organizer_id: channelId, import_source_id: sourceId });
+    // The organizer chain runs in a later migration; here the unknown trip is still empty.
     expect(byId.get(unknownTripId)).toMatchObject({ organizer_id: null, import_source_id: sourceId });
     expect(byId.get(ambiguousTripId)).toMatchObject({ organizer_id: clubId, import_source_id: null });
 
@@ -205,6 +209,24 @@ describeDatabase("Organizer attribution backfill", () => {
       (SELECT count(*)::int FROM organizer_aliases) AS aliases,
       (SELECT count(*)::int FROM organizer_external_identities) AS identities`))[0]).toEqual(countsBefore);
   }, 60_000);
+
+  it("keeps a channel fallback unconfirmed and without new aliases or leaders on rerun", async () => {
+    const runner = { query: (sql: string) => dataSource.query(sql) } as QueryRunner;
+    await new BackfillImportOrganizerChain1740400000000().up(runner);
+    await new ReplaceChannelOrganizerWithChain1740500000000().up(runner);
+    await new BackfillOrganizerTripAttribution1739900000000().up(runner);
+    const rows = await dataSource.query(`
+      SELECT t.public_slug, p.attribution_status,
+        EXISTS(SELECT 1 FROM trip_leaders l WHERE l.trip_id = t.id) AS has_leader,
+        EXISTS(SELECT 1 FROM organizer_aliases a WHERE a.organizer_id = t.organizer_id) AS has_alias
+      FROM trips t JOIN imported_posts p ON p.trip_id=t.id
+      JOIN import_sources s ON s.id=t.import_source_id AND s.fallback_organizer_id=t.organizer_id
+      WHERE t.public_slug IN ('channel-ride','unknown-ride') ORDER BY t.public_slug`);
+    expect(rows).toEqual([
+      { public_slug: "channel-ride", attribution_status: "needs_review", has_leader: false, has_alias: false },
+      { public_slug: "unknown-ride", attribution_status: "unknown", has_leader: false, has_alias: false },
+    ]);
+  });
 
   it("leaves takeovers, reviewed attribution and revoked leaderships alone on a repeated run", async () => {
     const migration = new BackfillOrganizerTripAttribution1739900000000();
@@ -337,5 +359,146 @@ describeDatabase("Organizer attribution backfill", () => {
     expect((await dataSource.query(
       `SELECT attribution_status FROM imported_posts WHERE trip_id = $1`, [tripId],
     ))[0].attribution_status).toBe("needs_review");
+  }, 60_000);
+
+  it("MIG-018 fills empty organizers by the chain and undoes only its own channel candidates", async () => {
+    const migration = new BackfillImportOrganizerChain1740400000000();
+    const runner = {
+      query: (sql: string, parameters?: unknown[]) => dataSource.query(sql, parameters),
+    } as QueryRunner;
+    const cityId = (await dataSource.query(`SELECT id FROM cities WHERE slug = 'moscow'`))[0].id;
+    const channelUserId = await insertUser("Chain channel placeholder");
+    const channelId = await insertOrganizer(channelUserId, "Chain channel", "channel", false);
+    const leaderUserId = await insertUser("Chain leader");
+    const leaderId = await insertOrganizer(leaderUserId, "Chain leader", "person", false, "chain_leader");
+    const ruleUserId = await insertUser("Chain rule club");
+    const ruleClubId = await insertOrganizer(ruleUserId, "Chain rule club", "club", true);
+    const sourceId = (await dataSource.query(
+      `INSERT INTO import_sources (handle, title, organizer_id, city_id)
+       VALUES ('chain-source', 'Chain source', $1, $2) RETURNING id`,
+      [channelId, cityId],
+    ))[0].id;
+    const ownClubSourceId = (await dataSource.query(
+      `INSERT INTO import_sources (handle, title, organizer_id, city_id, attribution_mode, default_organizer_id)
+       VALUES ('chain-own-club', 'Chain own club', $1, $2, 'own_club', $3) RETURNING id`,
+      [channelId, cityId, ruleClubId],
+    ))[0].id;
+
+    const insertEmptyTrip = async (slug: string, source: string | null) => (await dataSource.query(
+      `INSERT INTO trips (
+        organizer_id, city_id, title, description, start_at, start_location_name,
+        public_slug, source, source_url, import_source_id, management_mode, source_sync_mode
+      ) VALUES (NULL, $1, $2, 'Test', now() + interval '1 day', 'Park', $2, 'telegram_import', $3, $4,
+        'platform', 'automatic') RETURNING id`,
+      [cityId, slug, `https://example.invalid/${slug}`, source],
+    ))[0].id;
+
+    const leaderTripId = await insertEmptyTrip("chain-leader-ride", sourceId);
+    const channelTripId = await insertEmptyTrip("chain-channel-ride", sourceId);
+    const ruleTripId = await insertEmptyTrip("chain-rule-ride", ownClubSourceId);
+    const orphanTripId = await insertEmptyTrip("chain-orphan-ride", null);
+    await dataSource.query(
+      `INSERT INTO trip_leaders (trip_id, person_organizer_id, status, is_primary, is_public, can_manage, source)
+       VALUES ($1, $2, 'active', true, true, false, 'telegram_import')`,
+      [leaderTripId, leaderId],
+    );
+
+    await migration.up(runner);
+
+    const filled = new Map<string, string | null>((await dataSource.query(
+      `SELECT id, organizer_id FROM trips WHERE id = ANY($1)`,
+      [[leaderTripId, channelTripId, ruleTripId, orphanTripId]],
+    )).map((row: { id: string; organizer_id: string | null }) => [row.id, row.organizer_id]));
+    const candidateId = (await dataSource.query(
+      `SELECT fallback_organizer_id FROM import_sources WHERE id = $1`, [sourceId],
+    ))[0].fallback_organizer_id;
+    expect(filled.get(leaderTripId)).toBe(leaderId);
+    expect(filled.get(ruleTripId)).toBe(ruleClubId);
+    expect(candidateId).not.toBeNull();
+    expect(filled.get(channelTripId)).toBe(candidateId);
+    // No source means no channel to fall back to: the trip waits for a manual decision.
+    expect(filled.get(orphanTripId)).toBeNull();
+    expect((await dataSource.query(
+      `SELECT kind, is_claimed, is_verified, display_name FROM organizers WHERE id = $1`, [candidateId],
+    ))[0]).toEqual({ kind: "club", is_claimed: false, is_verified: false, display_name: "Chain source" });
+    expect(await dataSource.query(
+      `SELECT id FROM organizer_memberships WHERE organizer_id = $1`, [candidateId],
+    )).toEqual([]);
+
+    // A repeated run must not touch what an admin decided in the meantime.
+    await dataSource.query(`UPDATE trips SET organizer_id = $2 WHERE id = $1`, [channelTripId, ruleClubId]);
+    await migration.up(runner);
+    expect((await dataSource.query(`SELECT organizer_id FROM trips WHERE id = $1`, [channelTripId]))[0].organizer_id)
+      .toBe(ruleClubId);
+
+    await dataSource.query(`UPDATE trips SET organizer_id = $2 WHERE id = $1`, [channelTripId, candidateId]);
+    await migration.down(runner);
+    expect((await dataSource.query(`SELECT organizer_id FROM trips WHERE id = $1`, [channelTripId]))[0].organizer_id)
+      .toBeNull();
+    expect((await dataSource.query(`SELECT organizer_id FROM trips WHERE id = $1`, [leaderTripId]))[0].organizer_id)
+      .toBe(leaderId);
+    expect(await dataSource.query(`SELECT id FROM organizers WHERE id = $1`, [candidateId])).toEqual([]);
+  }, 60_000);
+
+  it("MIG-019 takes imported trips off the legacy channel profile without touching club trips", async () => {
+    const migration = new ReplaceChannelOrganizerWithChain1740500000000();
+    const runner = {
+      query: (sql: string, parameters?: unknown[]) => dataSource.query(sql, parameters),
+    } as QueryRunner;
+    const cityId = (await dataSource.query(`SELECT id FROM cities WHERE slug = 'moscow'`))[0].id;
+    const channelUserId = await insertUser("Legacy channel placeholder");
+    const channelId = await insertOrganizer(channelUserId, "legacy_handle", "channel", false);
+    const leaderUserId = await insertUser("Legacy leader");
+    const leaderId = await insertOrganizer(leaderUserId, "Legacy leader", "person", false, "legacy_leader");
+    const clubUserId = await insertUser("Untouched club");
+    const clubId = await insertOrganizer(clubUserId, "Untouched club", "club", true);
+    const sourceId = (await dataSource.query(
+      `INSERT INTO import_sources (handle, title, organizer_id, city_id)
+       VALUES ('legacy-source', 'Название канала', $1, $2) RETURNING id`,
+      [channelId, cityId],
+    ))[0].id;
+
+    const insertOwnedTrip = async (slug: string, organizerId: string) => (await dataSource.query(
+      `INSERT INTO trips (
+        organizer_id, city_id, title, description, start_at, start_location_name,
+        public_slug, source, source_url, import_source_id, management_mode, source_sync_mode
+      ) VALUES ($1, $2, $3, 'Test', now() + interval '1 day', 'Park', $3, 'telegram_import', $4, $5,
+        'platform', 'automatic') RETURNING id`,
+      [organizerId, cityId, slug, `https://example.invalid/${slug}`, sourceId],
+    ))[0].id;
+
+    const channelTripId = await insertOwnedTrip("legacy-channel-ride", channelId);
+    const leaderTripId = await insertOwnedTrip("legacy-leader-ride", channelId);
+    const clubTripId = await insertOwnedTrip("legacy-club-ride", clubId);
+    await dataSource.query(
+      `INSERT INTO trip_leaders (trip_id, person_organizer_id, status, is_primary, is_public, can_manage, source)
+       VALUES ($1, $2, 'active', true, true, false, 'telegram_import')`,
+      [leaderTripId, leaderId],
+    );
+
+    await migration.up(runner);
+
+    const candidateId = (await dataSource.query(
+      `SELECT fallback_organizer_id FROM import_sources WHERE id = $1`, [sourceId],
+    ))[0].fallback_organizer_id;
+    const owned = new Map<string, string>((await dataSource.query(
+      `SELECT id, organizer_id FROM trips WHERE id = ANY($1)`,
+      [[channelTripId, leaderTripId, clubTripId]],
+    )).map((row: { id: string; organizer_id: string }) => [row.id, row.organizer_id]));
+    expect(owned.get(leaderTripId)).toBe(leaderId);
+    expect(owned.get(channelTripId)).toBe(candidateId);
+    expect(owned.get(clubTripId)).toBe(clubId);
+    expect((await dataSource.query(
+      `SELECT display_name, kind, is_claimed FROM organizers WHERE id = $1`, [candidateId],
+    ))[0]).toEqual({ display_name: "Название канала", kind: "club", is_claimed: false });
+    // The legacy channel profile itself survives as the source's own profile.
+    expect((await dataSource.query(`SELECT kind FROM organizers WHERE id = $1`, [channelId]))[0].kind)
+      .toBe("channel");
+
+    await migration.down(runner);
+    expect((await dataSource.query(`SELECT display_name FROM organizers WHERE id = $1`, [candidateId]))[0].display_name)
+      .toBe("legacy_handle");
+    expect((await dataSource.query(`SELECT organizer_id FROM trips WHERE id = $1`, [channelTripId]))[0].organizer_id)
+      .toBe(candidateId);
   }, 60_000);
 });

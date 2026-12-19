@@ -66,8 +66,9 @@ export function getTripJsonLd(
 ): JsonLd[] {
   const url = absoluteUrl(getTripHref(trip));
   const hasCoordinates = trip.startLat !== null && trip.startLng !== null;
-  // Imported trips belong to the channel they came from; the post may name who actually leads it.
-  const organizer = trip.importedOrganizer ?? trip.organizer;
+  // The organizer is who the attribution chain picked (PRD 13.5); the source channel is not
+  // an organizer and never appears here.
+  const organizer = trip.organizer;
 
   const event: JsonLd = {
     "@context": schemaContext,

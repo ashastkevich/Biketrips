@@ -133,8 +133,9 @@ export interface ImportedTripFields {
 
 export interface ImportedTripTarget {
   importSourceId: string;
-  organizerId: string | null;
-  importedOrganizerId: string | null;
+  /** An imported trip always has an organizer; unconfirmed attribution is a status, not a null. */
+  organizerId: string;
+  importedOrganizerId: string;
   cityId: string;
   moderationComment: string | null;
   leaders?: { personOrganizerId: string; isPrimary: boolean }[];
@@ -335,6 +336,11 @@ export class TripsService {
       .leftJoinAndSelect("organizer.user", "organizerUser")
       .leftJoinAndSelect("trip.importedOrganizer", "importedOrganizer")
       .leftJoinAndSelect("importedOrganizer.user", "importedOrganizerUser")
+      .leftJoinAndSelect("trip.importSource", "importSource")
+      .leftJoinAndSelect("trip.importedPosts", "importedPosts")
+      .leftJoinAndSelect("trip.leaders", "leaders")
+      .leftJoinAndSelect("leaders.personOrganizer", "leaderOrganizer")
+      .leftJoinAndSelect("leaderOrganizer.user", "leaderOrganizerUser")
       .leftJoinAndSelect("trip.participants", "participants")
       .leftJoinAndSelect("participants.user", "participantUser")
       .leftJoinAndSelect("participantUser.telegramAccounts", "participantTelegramAccounts")
@@ -519,7 +525,7 @@ export class TripsService {
     }
 
     const existingOrganizer = await this.organizersRepository.findOne({
-      where: { userId: user.id },
+      where: { userId: user.id, kind: "person" },
     });
     if (existingOrganizer) return existingOrganizer;
 
@@ -1014,6 +1020,14 @@ export class TripsService {
     if (!trip.organizerId || !trip.organizer || trip.organizer.kind === "channel") {
       throw new BadRequestException("Resolve the trip organizer before takeover");
     }
+    // The organizer chain (PRD 13.5) always fills an organizer, so a filled field proves nothing.
+    // Only a confirmed attribution, or an admin's explicit review, hands the trip to a club.
+    const attributionConfirmed = (trip.importedPosts ?? []).some(
+      (post) => post.attributionStatus === "resolved" && post.organizerResolution?.organizerId === trip.organizerId,
+    );
+    if (!attributionConfirmed) {
+      throw new BadRequestException("Confirm the trip attribution before takeover");
+    }
     const access = await this.organizerAccessService.getTripAccess(trip, actor);
     if (!access.isPlatformAdmin && access.membershipRole !== "owner" && access.membershipRole !== "admin") {
       throw new ForbiddenException("Only a club owner or admin can take over this trip");
@@ -1050,10 +1064,31 @@ export class TripsService {
 
   async assertCanReviewSourceRevision(id: string, actor: TripActor): Promise<void> {
     const trip = await this.getBySlugOrId(id);
-    if (trip.managementMode !== "organizer" || trip.sourceSyncMode !== "compare") {
+    // Platform staff can also dismiss unrecognized edits on automatic imports.
+    if (actor.role !== "admin" && (trip.managementMode !== "organizer" || trip.sourceSyncMode !== "compare")) {
       throw new BadRequestException("No comparable source revision for this trip");
     }
     await this.organizerAccessService.assertCanManageTrip(trip, actor);
+  }
+
+  private managedSourceChanges(trip: TripEntity, fields: ImportedTripFields) {
+    const mapped = this.mapImportedFields(fields);
+    delete mapped.sourceUrl;
+    delete mapped.externalRegistrationUrl;
+    return this.onlyChangedFields(trip, mapped, null);
+  }
+
+  previewManagedSourceChanges(trip: TripEntity, fields: ImportedTripFields) {
+    const display = (value: unknown) => value == null ? null :
+      value instanceof Date ? value.toISOString() : Array.isArray(value) ? value.join(", ") : String(value);
+    const labels: Partial<Record<keyof TripEntity, string>> = {
+      startLat: "широта", startLng: "долгота", paceMin: "минимальный темп", paceMax: "максимальный темп",
+      asphaltPercent: "асфальт, %", unpavedPercent: "грунт, %",
+    };
+    return Object.entries(this.managedSourceChanges(trip, fields)).map(([field, value]) => {
+      const key = field as keyof TripEntity;
+      return { field, label: labels[key] ?? importedFieldLabels[key] ?? field, before: display(trip[key]), after: display(value) };
+    });
   }
 
   async applyManagedSourceRevision(
@@ -1063,14 +1098,11 @@ export class TripsService {
     transactionManager?: EntityManager,
   ): Promise<TripEntity> {
     const trip = await this.getBySlugOrId(id);
-    if (trip.managementMode !== "organizer" || trip.sourceSyncMode !== "compare") {
+    if ((trip.managementMode !== "organizer" && actor.role !== "admin") || trip.sourceSyncMode !== "compare") {
       throw new BadRequestException("No comparable source revision for this trip");
     }
     await this.organizerAccessService.assertCanManageTrip(trip, actor);
-    const mapped = this.mapImportedFields(fields);
-    delete mapped.sourceUrl;
-    delete mapped.externalRegistrationUrl;
-    Object.assign(trip, this.onlyChangedFields(trip, mapped, null));
+    Object.assign(trip, this.managedSourceChanges(trip, fields));
     trip.publicSlug = await this.createUniqueSlug(trip.title, trip.id);
     const saved = await this.saveTripWithAudit(trip, actor, "trip.updated", undefined, transactionManager);
     return transactionManager ? saved : this.getBySlugOrId(saved.id);

@@ -41,10 +41,11 @@ export default async function AdminClaimsPage({ searchParams }: {
 
   return <><AppTopbar showCreateAction={false} /><main className={`shell app-content-shell ${styles.page}`}>
     <header className={styles.header}><div><p>Администрирование</p><h1>Заявки организаторов</h1><p>Ручная проверка не создаёт доступ по одному username. Проверяйте доказательства и связь заявителя с профилем.</p></div><LinkButton href="/admin/moderation" tone="secondary">Модерация поездок</LinkButton></header>
+    <Link className={styles.link} href="/admin/registry?tab=clubs">Клубы без владельца</Link>
     {error ? <p className={`${styles.notice} ${styles.error}`} role="alert">{error}</p> : null}
     {saved ? <p className={styles.notice} role="status">Решение сохранено: {saved === "approve" ? "доступ подтверждён" : "заявка отклонена"}.</p> : null}
     {reauthConfirmed ? <p className={styles.muted}>Личность подтверждена: одобрение доступно, подтверждение расходуется один раз.</p> : <p className={styles.muted}>Для одобрения нужна <Link className={styles.link} href="/auth/reauthenticate?returnTo=/admin/claims">повторная авторизация</Link>. Отклонение подтверждения не требует.</p>}
-    {requests.length ? requests.map((request) => <section className={styles.card} key={request.id}>
+    {requests.length ? requests.map((request) => <section className={styles.card} key={request.id} id={requests.find(item => item.organizer.id === request.organizer.id)?.id === request.id ? request.organizer.id : undefined}>
       <div className={styles.header}><div><h2><Link className={styles.link} href={`/organizers/${request.organizer.id}`}>{request.organizer.displayName}</Link></h2><p>{request.organizer.kind === "club" ? "Клуб" : "Личный профиль"} · {request.method}</p></div><span className={styles.badge}>На проверке</span></div>
       <p>Заявитель: <strong>{request.requester.name}</strong> · {new Date(request.createdAt).toLocaleString("ru-RU")}</p>
       <details><summary>Технические доказательства</summary><pre className={styles.audit}>{JSON.stringify(request.evidence, null, 2)}</pre></details>

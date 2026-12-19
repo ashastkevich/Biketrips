@@ -176,6 +176,7 @@ export class OrganizerAccessService {
 
   async assertCanCreateTrip(actor: OrganizerAccessActor, organizer: OrganizerEntity): Promise<void> {
     if (actor.role === "admin") return;
+    // Legacy channel profiles are import sources, never a context trips are created for.
     if (organizer.archivedAt || organizer.kind === "channel") {
       throw new ForbiddenException("Trips cannot be created for this organizer");
     }

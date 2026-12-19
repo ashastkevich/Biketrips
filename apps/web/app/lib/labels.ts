@@ -1,4 +1,5 @@
 import type {
+  AttributionStatus,
   DifficultyLevel,
   ParticipantStatus,
   PaceType,
@@ -83,6 +84,13 @@ export const participantStatusLabels: Record<ParticipantStatus, string> = {
 export const registrationModeLabels: Record<RegistrationMode, string> = {
   automatic: "Автоматически",
   manual: "После подтверждения",
+};
+
+/** How sure the import is about the organizer; the trip has one either way (PRD 13.5). */
+export const attributionStatusLabels: Record<AttributionStatus, string> = {
+  resolved: "Атрибуция подтверждена",
+  needs_review: "Нужен разбор кандидатов",
+  unknown: "Атрибуция не подтверждена",
 };
 
 export function formatDateTime(value: string): string {

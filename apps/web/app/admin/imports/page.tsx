@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import type { ImportedPostStatus } from "@biketrips/domain";
 
 import { AppTopbar } from "../../lib/app-topbar";
-import { getCurrentUser, getImportAttributions, getImportSources, reviewImportedPostAttribution, runImport } from "../../lib/api";
+import { getCurrentUser, getImportSources, runImport } from "../../lib/api";
 import { formatDateTime } from "../../lib/labels";
 import { noIndexMetadata } from "../../lib/site";
 import { Alert, Badge, Button, LinkButton, type BadgeTone } from "../../ui/components";
@@ -44,19 +44,6 @@ async function runImportAction(formData: FormData) {
   redirect(destination);
 }
 
-async function attributionAction(formData: FormData) {
-  "use server";
-  const id = String(formData.get("postId") ?? "");
-  const organizerId = String(formData.get("organizerId") ?? "");
-  let destination = "/admin/imports?attributionSaved=1";
-  try {
-    await reviewImportedPostAttribution(id, organizerId || null);
-  } catch (error) {
-    destination = `/admin/imports?error=${encodeURIComponent(error instanceof Error ? error.message : "Не удалось сохранить атрибуцию")}`;
-  }
-  redirect(destination);
-}
-
 interface ImportsPageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
@@ -68,9 +55,6 @@ export default async function ImportsPage({ searchParams }: ImportsPageProps) {
     searchParams,
   ]);
   if (!user || user.role !== "admin") notFound();
-  const attributions = new Map((await Promise.all(result.data.map(async (source) =>
-    [source.id, await getImportAttributions(source.id)] as const,
-  ))));
 
   const read = (name: string) => {
     const value = query[name];
@@ -89,6 +73,7 @@ export default async function ImportsPage({ searchParams }: ImportsPageProps) {
             <p>Администрирование</p>
             <h1>Импорт из Telegram</h1>
           </div>
+          <LinkButton href="/admin/registry" tone="secondary" size="small">Реестр поездок и клубов</LinkButton>
           <LinkButton href="/admin/moderation" tone="secondary" size="small">
             Очередь модерации
           </LinkButton>
@@ -106,7 +91,6 @@ export default async function ImportsPage({ searchParams }: ImportsPageProps) {
             Новые поездки появятся в очереди модерации.
           </Alert>
         ) : null}
-        {read("attributionSaved") ? <Alert title="Атрибуция сохранена" tone="success">Публичная карточка обновлена без выдачи доступа организатору.</Alert> : null}
         {error ? <Alert title="Импорт не удался" tone="danger">{error}</Alert> : null}
         {result.source === "unavailable" ? (
           <Alert title="Журнал импорта недоступен" tone="danger">{result.error}</Alert>
@@ -160,19 +144,6 @@ export default async function ImportsPage({ searchParams }: ImportsPageProps) {
                         <Link href={`/trips/${post.tripSlug}`}>→ {post.tripTitle}</Link>
                       ) : null}
                       {post.skipReason ? <span>{post.skipReason}</span> : null}
-                      {attributions.get(source.id)?.filter((item) => item.id === post.id).map((attribution) => (
-                        <form action={attributionAction} key={attribution.id}>
-                          <input type="hidden" name="postId" value={attribution.id} />
-                          <label>Атрибуция организатора
-                            <select name="organizerId" defaultValue={attribution.organizerId ?? ""}>
-                              <option value="">Не указан</option>
-                              {attribution.resolution?.candidates.map((candidate) => <option key={candidate.organizerId} value={candidate.organizerId}>{candidate.displayName}</option>)}
-                            </select>
-                          </label>
-                          <Button type="submit" size="small" tone="secondary">Сохранить атрибуцию</Button>
-                          <span>{attribution.status}{attribution.reviewedAt ? " · проверено администратором" : " · требует проверки"}</span>
-                        </form>
-                      ))}
                     </div>
                   </li>
                 ))}

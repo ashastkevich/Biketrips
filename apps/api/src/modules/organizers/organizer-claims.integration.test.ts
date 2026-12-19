@@ -211,6 +211,13 @@ describeDatabase("OrganizerClaimsService PostgreSQL integration", () => {
     expect(await dataSource.getRepository(OrganizerMembershipEntity).count({
       where: { organizerId: club.id, userId: claimant.id },
     })).toBe(0);
+    expect(await service.listAccessRequests(club.id, actor(owner.id))).toHaveLength(1);
+    expect((await service.listForAdmin("pending")).map(item => item.id)).not.toContain(result.request.id);
+    await expect(service.decideAccess(club.id, result.request.id, actor(claimant.id), true)).rejects.toMatchObject({ status: 403 });
+    await service.decideAccess(club.id, result.request.id, actor(owner.id), true);
+    expect(await dataSource.getRepository(OrganizerMembershipEntity).findOneByOrFail({
+      organizerId: club.id, userId: claimant.id,
+    })).toMatchObject({ role: "trip_organizer" });
   });
 
   it("allows only one owner during parallel club claims", async () => {
@@ -231,6 +238,15 @@ describeDatabase("OrganizerClaimsService PostgreSQL integration", () => {
     expect(await dataSource.getRepository(OrganizerClaimRequestEntity).count({
       where: { organizerId: club.id, status: "approved" },
     })).toBe(1);
+  });
+
+  it("keeps a channel placeholder out of club ownership requests", async () => {
+    const user = await createUser("Source applicant");
+    const source = await addSource((await createOrganizer("club")).id, "placeholderclub");
+    const placeholder = await createOrganizer("club");
+    await dataSource.getRepository(ImportSourceEntity).update(source.id, { fallbackOrganizerId: placeholder.id });
+    await expect(service.create(placeholder.id, actor(user.id), "Клуб")).rejects.toMatchObject({ status: 409 });
+    expect(await dataSource.getRepository(OrganizerClaimRequestEntity).countBy({ organizerId: placeholder.id })).toBe(0);
   });
 
   it("supports cancellation, manual rejection and reauthenticated manual approval", async () => {

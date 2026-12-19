@@ -46,10 +46,10 @@ export const Imported: Story = {
       capacity: null,
       organizer: {
         ...storyTrips[0]!.organizer!,
-        displayName: "Велопокатушки Москва",
+        displayName: "Андрей",
         isVerified: false,
-        kind: "channel",
-        contactUrl: "https://t.me/example_rides",
+        kind: "person",
+        contactUrl: null,
       },
       importedOrganizer: {
         id: "demo-leader-1",
@@ -57,6 +57,11 @@ export const Imported: Story = {
         isVerified: false,
         kind: "person",
         contactUrl: null,
+      },
+      importSource: {
+        handle: "example_rides",
+        title: "Велопокатушки Москва",
+        url: "https://t.me/example_rides",
       },
     },
   },

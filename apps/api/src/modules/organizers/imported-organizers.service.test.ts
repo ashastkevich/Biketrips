@@ -58,9 +58,14 @@ function setup(
 }
 
 describe("normalizeTelegramUsername", () => {
-  it("lowercases and strips @, rejecting anything that is not a username", () => {
+  it("lowercases, strips @ and accepts a profile link, rejecting anything else", () => {
     expect(normalizeTelegramUsername("@AndreyEP")).toBe("andreyep");
-    expect(normalizeTelegramUsername("t.me/andrey")).toBeNull();
+    // Posts usually give a link to the person, not a bare handle.
+    expect(normalizeTelegramUsername("https://t.me/Dimezzzzz")).toBe("dimezzzzz");
+    expect(normalizeTelegramUsername("t.me/andrey")).toBe("andrey");
+    // A post link, an invite link and a too-short handle are not usernames.
+    expect(normalizeTelegramUsername("https://t.me/MskVelo/20085")).toBeNull();
+    expect(normalizeTelegramUsername("https://t.me/+zNPDG0L63sRiMmMy")).toBeNull();
     expect(normalizeTelegramUsername("abc")).toBeNull();
     expect(normalizeTelegramUsername(null)).toBeNull();
   });

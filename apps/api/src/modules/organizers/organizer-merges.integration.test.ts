@@ -11,6 +11,8 @@ import { UserEntity } from "../../infrastructure/database/entities/user.entity.j
 import { issueSensitiveActionToken } from "../auth/sensitive-action.js";
 import { OrganizerMergesService } from "./organizer-merges.service.js";
 import { OrganizersService } from "./organizers.service.js";
+import { CityEntity } from "../../infrastructure/database/entities/city.entity.js";
+import { TripLeaderEntity } from "../../infrastructure/database/entities/trip-leader.entity.js";
 import { TripEntity } from "../../infrastructure/database/entities/trip.entity.js";
 
 const adminUrlValue = process.env.TEST_DATABASE_ADMIN_URL;
@@ -72,6 +74,35 @@ describeDatabase("OrganizerMergesService PostgreSQL integration", () => {
     expect(await dataSource.getRepository(AuditEventEntity).count({ where: [
       { organizerId: source.id, action: "organizer.merged" }, { organizerId: target.id, action: "organizer.merge_received" },
     ] })).toBe(2);
+  });
+
+  it("moves public credits without granting management and refuses a shared ride", async () => {
+    const admin = await createUser("History admin", "admin");
+    const person = async (displayName: string) => dataSource.getRepository(OrganizerEntity).save({
+      displayName, userId: (await createUser(displayName)).id, kind: "person", isClaimed: false,
+    });
+    const [source, target] = await Promise.all([person("Imported"), person("Canonical")]);
+    const city = await dataSource.getRepository(CityEntity).findOneByOrFail({ slug: "moscow" });
+    const trip = await dataSource.getRepository(TripEntity).save({
+      title: "History", description: "Test", publicSlug: "history", cityId: city.id, startAt: new Date(),
+      startLocationName: "Start", organizerId: source.id, importedOrganizerId: source.id,
+      managementMode: "platform", source: "telegram_import", sourceSyncMode: "automatic",
+    });
+    const leaders = dataSource.getRepository(TripLeaderEntity);
+    const credit = await leaders.save({ tripId: trip.id, personOrganizerId: source.id, isPrimary: true,
+      source: "telegram_import", status: "active", canManage: false, isPublic: true });
+    const duplicate = await leaders.save({ tripId: trip.id, personOrganizerId: target.id,
+      source: "manual", status: "active", canManage: false, isPublic: true });
+    const merge = () => service.merge(source.id, target.id, { id: admin.id, role: "admin" }, issueSensitiveActionToken(admin.id).reauthToken);
+    await expect(merge()).rejects.toMatchObject({ status: 409 });
+    await leaders.delete(duplicate.id);
+    await merge();
+    expect(await leaders.findOneByOrFail({ id: credit.id })).toMatchObject({
+      personOrganizerId: target.id, canManage: false, isPrimary: true, isPublic: true,
+    });
+    expect(await dataSource.getRepository(TripEntity).findOneByOrFail({ id: trip.id })).toMatchObject({
+      organizerId: target.id, importedOrganizerId: target.id, managementMode: "platform",
+    });
   });
 
   it("never silently transfers active memberships", async () => {

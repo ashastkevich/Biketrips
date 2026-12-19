@@ -139,8 +139,8 @@ export class TripEntity {
   @Column({ name: "organizer_id", type: "uuid", nullable: true })
   organizerId!: string | null;
 
-  // Imported trips stay owned by the source channel above; this is who the post says
-  // leads the ride. Riders see it, but only admins edit imported trips.
+  // Legacy mirror of organizer_id, kept until the contract migration. The organizer is who
+  // the attribution chain picked (PRD 13.5); the source channel lives in import_sources.
   @ManyToOne(() => OrganizerEntity, { nullable: true, onDelete: "SET NULL" })
   @JoinColumn({ name: "imported_organizer_id" })
   importedOrganizer!: Relation<OrganizerEntity | null>;

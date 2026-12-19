@@ -201,10 +201,19 @@ export class AuthService {
     },
     authorizationHeader?: string,
   ): Promise<{ accessToken: string; tokenType: "Bearer" }> {
+    const email = normalizeEmail(input.email);
+    await this.consumeEmailCode(input);
+    const currentUser = await this.findCurrentUser(authorizationHeader);
+    const user = currentUser
+      ? await this.linkEmailToCurrentUser(currentUser, email)
+      : await this.findOrCreateEmailUser(email);
+    return this.issueUserToken(user);
+  }
+
+  private async consumeEmailCode(input: { email: string; code: string }): Promise<void> {
     if (!this.emailCodesRepository || !this.usersRepository) {
       throw new ServiceUnavailableException("Email authorization storage is not configured");
     }
-
     const email = normalizeEmail(input.email);
     const code = input.code.trim();
     if (!isValidEmail(email) || !/^\d{6}$/.test(code)) {
@@ -240,13 +249,6 @@ export class AuthService {
 
     authCode.usedAt = new Date();
     await this.emailCodesRepository.save(authCode);
-
-    const currentUser = await this.findCurrentUser(authorizationHeader);
-    const user = currentUser
-      ? await this.linkEmailToCurrentUser(currentUser, email)
-      : await this.findOrCreateEmailUser(email);
-
-    return this.issueUserToken(user);
   }
 
   async requestTelegramLogin(
@@ -351,7 +353,10 @@ export class AuthService {
   ): Promise<{ reauthToken: string; tokenType: "Bearer"; expiresIn: number }> {
     const currentUser = await this.findCurrentUser(authorizationHeader);
     if (!currentUser) throw new BadRequestException("Для повторного подтверждения необходимо войти в аккаунт");
-    await this.verifyEmailCode(input, authorizationHeader);
+    if (!currentUser.emailVerifiedAt || !currentUser.email || normalizeEmail(currentUser.email) !== normalizeEmail(input.email)) {
+      throw new BadRequestException("Используйте подтверждённую почту вашего аккаунта");
+    }
+    await this.consumeEmailCode(input);
     return issueSensitiveActionToken(currentUser.id);
   }
 

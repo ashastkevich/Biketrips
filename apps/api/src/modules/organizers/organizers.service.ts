@@ -2,6 +2,8 @@ import { Injectable, NotFoundException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { LessThan, MoreThanOrEqual, Repository, type FindOptionsWhere } from "typeorm";
 
+import { ImportSourceEntity } from "../../infrastructure/database/entities/import-source.entity.js";
+import { OrganizerExternalIdentityEntity } from "../../infrastructure/database/entities/organizer-external-identity.entity.js";
 import { OrganizerEntity } from "../../infrastructure/database/entities/organizer.entity.js";
 import { TripEntity } from "../../infrastructure/database/entities/trip.entity.js";
 import type { OrganizerProfileTrips } from "./organizers.serializer.js";
@@ -28,8 +30,22 @@ export class OrganizersService {
     return organizer;
   }
 
+  async claimOptions(organizer: OrganizerEntity) {
+    const manager = this.organizersRepository.manager;
+    const organizerId = organizer.id;
+    if (organizer.archivedAt || organizer.kind === "channel" ||
+      (organizer.kind === "club" && await manager.exists(ImportSourceEntity, { where: { fallbackOrganizerId: organizerId } }))) {
+      return { isClaimable: false, accessUnavailable: true, canVerifyTelegram: false };
+    }
+    if (organizer.isClaimed) return { canVerifyTelegram: false };
+    if (organizer.kind === "person") return { canVerifyTelegram: true };
+    const canVerifyTelegram = await manager.exists(ImportSourceEntity, { where: { organizerId } }) ||
+      await manager.exists(OrganizerExternalIdentityEntity, { where: { organizerId, provider: "telegram_channel" } });
+    return { canVerifyTelegram };
+  }
+
   async getByUserId(userId: string): Promise<OrganizerEntity> {
-    return this.findOrFail({ userId });
+    return this.findOrFail({ userId, kind: "person" });
   }
 
   async updateBio(userId: string, bio: string): Promise<OrganizerEntity> {

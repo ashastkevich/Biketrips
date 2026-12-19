@@ -1,18 +1,26 @@
 import { createHash } from "node:crypto";
 
-import { BadRequestException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
-import type { ImportRunResult, ImportSourceSummary, OrganizerResolution } from "@biketrips/domain";
-import { DataSource, Repository } from "typeorm";
+import type { ImportRunResult, ImportSourceSummary, ManualAttributionInput, SourceRevisionPreview, OrganizerResolution } from "@biketrips/domain";
+import { DataSource, In, Repository } from "typeorm";
 
 import { ImportSourceEntity } from "../../infrastructure/database/entities/import-source.entity.js";
 import { ImportedPostEntity } from "../../infrastructure/database/entities/imported-post.entity.js";
+import { OrganizerAliasEntity } from "../../infrastructure/database/entities/organizer-alias.entity.js";
+import { OrganizerExternalIdentityEntity } from "../../infrastructure/database/entities/organizer-external-identity.entity.js";
+import { TelegramAccountEntity } from "../../infrastructure/database/entities/telegram-account.entity.js";
+import { UserEntity } from "../../infrastructure/database/entities/user.entity.js";
 import { OrganizerEntity } from "../../infrastructure/database/entities/organizer.entity.js";
 import { TripEntity } from "../../infrastructure/database/entities/trip.entity.js";
+import { TripLeaderEntity } from "../../infrastructure/database/entities/trip-leader.entity.js";
 import { AuditService } from "../audit/audit.service.js";
+import { snapshotTripKeyFields } from "../notifications/trip-key-changes.js";
 import { NotificationsService } from "../notifications/notifications.service.js";
+import { refreshImportedLeaders } from "../organizers/imported-leader-snapshot.js";
 import { ImportedOrganizerResolverService } from "../organizers/imported-organizer-resolver.service.js";
 import { TripsService, type ImportedTripFields, type ImportedTripTarget } from "../trips/trips.service.js";
+import { readPostAttribution } from "./attribution-editor.js";
 import type { TelegramChannelPost } from "./telegram-channel-preview.js";
 import { TripImportGateway } from "./trip-import.gateway.js";
 import {
@@ -85,40 +93,45 @@ export class TripImportsService {
     const lockRunner = this.dataSource.createQueryRunner();
     await lockRunner.connect();
     const lockKey = `trip-import:${source.id}`;
-    const [{ locked }] = (await lockRunner.query(
-      `SELECT pg_try_advisory_lock(hashtext($1)) AS locked`,
-      [lockKey]
-    )) as [{ locked: boolean }];
-    if (!locked) {
-      await lockRunner.release();
-      console.warn(`[BikeTrips] Import from @${source.handle} is already running, skipping`);
-      return { ...emptyResult(), alreadyRunning: true };
-    }
-
-    const result = emptyResult();
+    let locked = false;
     try {
-      const posts = await this.gateway.fetchPosts(source.handle, postsPerRun);
-      // Oldest first, so a cancellation edit is applied after the trip it cancels exists.
-      for (const post of [...posts].sort((a, b) => a.messageId - b.messageId)) {
-        result[await this.importPost(source, post)] += 1;
+      [{ locked }] = (await lockRunner.query(
+        `SELECT pg_try_advisory_lock(hashtext($1)) AS locked`,
+        [lockKey]
+      )) as [{ locked: boolean }];
+      if (!locked) {
+        console.warn(`[BikeTrips] Import from @${source.handle} is already running, skipping`);
+        return { ...emptyResult(), alreadyRunning: true };
       }
-      source.lastError = null;
-    } catch (error) {
-      source.lastError = describeError(error);
-      console.error(`[BikeTrips] Import from @${source.handle} failed`, error);
-    }
-    source.lastRunAt = new Date();
-    await this.sourcesRepository.save(source);
-    try {
-      await this.notificationsService.enqueueImportSummary(source.handle, result);
-    } catch (error) {
-      // The import itself succeeded; a missed summary only delays the moderators.
-      console.error(`[BikeTrips] Could not queue the import summary for @${source.handle}`, error);
+
+      const result = emptyResult();
+      try {
+        const posts = await this.gateway.fetchPosts(source.handle, postsPerRun);
+        // Oldest first, so a cancellation edit is applied after the trip it cancels exists.
+        for (const post of [...posts].sort((a, b) => a.messageId - b.messageId)) {
+          result[await this.importPost(source, post)] += 1;
+        }
+        source.lastError = null;
+      } catch (error) {
+        source.lastError = describeError(error);
+        console.error(`[BikeTrips] Import from @${source.handle} failed`, error);
+      }
+      source.lastRunAt = new Date();
+      await this.sourcesRepository.update({ id: source.id }, { lastError: source.lastError, lastRunAt: source.lastRunAt });
+      try {
+        await this.notificationsService.enqueueImportSummary(source.handle, result);
+      } catch (error) {
+        // The import itself succeeded; a missed summary only delays the moderators.
+        console.error(`[BikeTrips] Could not queue the import summary for @${source.handle}`, error);
+      }
+      return result;
     } finally {
-      await lockRunner.query(`SELECT pg_advisory_unlock(hashtext($1))`, [lockKey]);
-      await lockRunner.release();
+      try {
+        if (locked) await lockRunner.query(`SELECT pg_advisory_unlock(hashtext($1))`, [lockKey]);
+      } finally {
+        await lockRunner.release();
+      }
     }
-    return result;
   }
 
   async listSources(): Promise<ImportSourceSummary[]> {
@@ -188,7 +201,16 @@ export class TripImportsService {
       coverUrl: post.coverUrl,
     });
 
+    // A new edit supersedes any earlier proposal, even when extraction fails.
+    if (record.tripId) {
+      record.sourceRevision = null;
+      record.sourceRevisionReceivedAt = null;
+    }
     if (!post.text.trim()) {
+      if (record.tripId) {
+        this.setSourceRevision(record, { kind: "unrecognized", url: post.url });
+        return this.finish(record, textHash, { status: "imported", skipReason: "Текст анонса удалён" }, "unchanged");
+      }
       return this.finish(record, textHash, { status: "skipped", skipReason: "Пост без текста" });
     }
 
@@ -223,6 +245,18 @@ export class TripImportsService {
       return this.finish(record, textHash, { status: "skipped", skipReason });
     }
 
+    const check = buildTripDraft(post, extraction.trip);
+    const fields = toImportedTripFields(check);
+    if (!fields) {
+      return this.finish(record, textHash, {
+        status: "skipped",
+        skipReason: "Не указаны дата, время или место старта",
+      });
+    }
+    if (fields.startAt.getTime() <= Date.now()) {
+      return this.finish(record, textHash, { status: "skipped", skipReason: "Поездка уже прошла" });
+    }
+
     let resolution: OrganizerResolution;
     try {
       resolution = await this.organizerResolver.resolve(source, extraction.trip.attribution);
@@ -235,18 +269,6 @@ export class TripImportsService {
         status: "error",
         skipReason: `Организатор не разрешён: ${describeError(error)}`,
       });
-    }
-
-    const check = buildTripDraft(post, extraction.trip);
-    const fields = toImportedTripFields(check);
-    if (!fields) {
-      return this.finish(record, textHash, {
-        status: "skipped",
-        skipReason: "Не указаны дата, время или место старта",
-      });
-    }
-    if (fields.startAt.getTime() <= Date.now()) {
-      return this.finish(record, textHash, { status: "skipped", skipReason: "Поездка уже прошла" });
     }
 
     // A post must never produce two trips. The advisory lock in runSource covers the
@@ -290,7 +312,7 @@ export class TripImportsService {
       return this.finish(
         record,
         textHash,
-        { status: "imported", skipReason: cancelled ? "Отменена в канале" : "Изменение источника ожидает review" },
+        { status: "imported", skipReason: cancelled ? "Отменена в канале" : "Изменение источника ожидает проверки" },
         cancelled ? "cancelled" : "unchanged",
       );
     }
@@ -309,13 +331,17 @@ export class TripImportsService {
       );
     }
 
+    // Comparing a managed trip must not create organizers from an unaccepted edit.
+    const current = await this.tripsService.getBySlugOrId(tripId);
+    if (current.managementMode === "organizer" || current.sourceSyncMode === "compare") {
+      this.setSourceRevision(record, serializeSourceRevision(fields));
+      return this.finish(record, textHash, { status: "imported", skipReason: "Новая версия источника ожидает проверки" }, "unchanged");
+    }
     const check = buildTripDraft(post, extraction.trip!);
     const source = await this.sourcesRepository.findOneOrFail({ where: { id: record.sourceId } });
     let resolution: OrganizerResolution;
     try {
       resolution = await this.organizerResolver.resolve(source, extraction.trip!.attribution);
-      record.organizerResolution = resolution as unknown as Record<string, unknown>;
-      record.attributionStatus = resolution.status;
     } catch (error) {
       return this.finish(record, record.textHash ?? "", {
         status: "error", skipReason: `Организатор не разрешён: ${describeError(error)}`,
@@ -329,11 +355,14 @@ export class TripImportsService {
     );
     if (outcome === "locked") {
       this.setSourceRevision(record, serializeSourceRevision(fields));
+    } else if (outcome !== "ignored") {
+      record.organizerResolution = resolution as unknown as Record<string, unknown>;
+      record.attributionStatus = resolution.status;
     }
     return this.finish(
       record,
       textHash,
-      { status: "imported", skipReason: outcome === "locked" ? "Новая версия источника ожидает review" : null },
+      { status: "imported", skipReason: outcome === "locked" ? "Новая версия источника ожидает проверки" : null },
       outcome === "updated" || outcome === "revision" ? "updated" : "unchanged",
     );
   }
@@ -358,53 +387,37 @@ export class TripImportsService {
     record.sourceRevisionReceivedAt = new Date();
   }
 
-  async listAttributions(sourceId: string) {
-    const posts = await this.postsRepository.find({
-      where: { sourceId },
-      relations: { trip: { organizer: true } },
-      order: { postedAt: "DESC" },
-      take: recentPostsInSummary,
-    });
-    return posts.filter((post) => post.attributionStatus !== null).map((post) => ({
-      id: post.id,
-      url: post.url,
-      tripId: post.tripId,
-      status: post.attributionStatus,
-      organizerId: post.trip?.organizerId ?? null,
-      organizerName: post.trip?.organizer?.displayName ?? null,
-      resolution: post.organizerResolution,
-      reviewedByUserId: post.attributionReviewedByUserId,
-      reviewedAt: post.attributionReviewedAt?.toISOString() ?? null,
-      sourceRevision: post.sourceRevision,
-      sourceRevisionReceivedAt: post.sourceRevisionReceivedAt?.toISOString() ?? null,
-    }));
-  }
-
   async reviewAttribution(id: string, organizerId: string | null, actorId: string) {
     const result = await this.dataSource.transaction(async (manager) => {
       const post = await manager.getRepository(ImportedPostEntity)
         .createQueryBuilder("post")
-        .leftJoinAndSelect("post.trip", "trip")
+        .innerJoinAndSelect("post.trip", "trip")
         .where("post.id = :id", { id })
-        .setLock("pessimistic_write", undefined, ["post"])
+        .setLock("pessimistic_write", undefined, ["post", "trip"])
         .getOne();
       if (!post?.tripId || !post.trip) throw new NotFoundException("Imported trip post not found");
+      if (post.trip.managementMode !== "platform") throw new ConflictException("Поездка уже передана организатору");
       if (organizerId) {
+        if (await manager.exists(ImportSourceEntity, { where: { fallbackOrganizerId: organizerId } })) {
+          throw new BadRequestException("Уточните организатора поездки");
+        }
         const organizer = await manager.findOne(OrganizerEntity, { where: { id: organizerId } });
         if (!organizer || organizer.kind === "channel" || organizer.archivedAt) {
           throw new BadRequestException("An active person or club organizer is required");
         }
+        post.trip.organizerId = organizerId;
+        post.trip.importedOrganizerId = organizerId;
+        await manager.save(TripEntity, post.trip);
       }
-      post.trip.organizerId = organizerId;
-      post.trip.importedOrganizerId = organizerId;
-      await manager.save(TripEntity, post.trip);
+      // "Leave unconfirmed" keeps the organizer the chain picked (PRD 13.5): the doubt is
+      // recorded as a status, never as an empty organizer.
       post.attributionStatus = organizerId ? "resolved" : "unknown";
       post.attributionReviewedAt = new Date();
       post.attributionReviewedByUserId = actorId;
       post.organizerResolution = {
         ...(post.organizerResolution ?? {}),
         status: post.attributionStatus,
-        organizerId,
+        organizerId: organizerId ?? post.trip.organizerId,
         algorithmVersion: "manual-attribution-v1",
         reasons: ["manual_admin_review"],
       };
@@ -427,27 +440,172 @@ export class TripImportsService {
     return result;
   }
 
+  /**
+   * A moderator corrects the acting parties straight in the moderation queue: who organizes,
+   * who leads, where riders sign up. Any party the post names may be chosen, contacts included
+   * — that is a human decision, not the importer's guess. The trip then stops taking automatic
+   * source updates, so a later edit in the channel cannot quietly undo this choice.
+   */
+  async applyManualAttribution(postId: string, input: ManualAttributionInput, actorId: string) {
+    const result = await this.dataSource.transaction(async (manager) => {
+      const post = await manager.getRepository(ImportedPostEntity).createQueryBuilder("post")
+        .innerJoinAndSelect("post.trip", "trip")
+        .where("post.id = :postId", { postId })
+        .setLock("pessimistic_write", undefined, ["post", "trip"]).getOne();
+      if (!post?.trip) throw new NotFoundException("Анонс не найден");
+      const trip = post.trip;
+      if (trip.source !== "telegram_import" || trip.managementMode !== "platform") {
+        throw new ConflictException("Назначения этой поездки меняет команда организатора");
+      }
+      if (input.version !== undefined && input.version !== post.updatedAt.toISOString() + "/" + trip.updatedAt.toISOString()) {
+        throw new ConflictException("Анонс или поездка изменились. Обновите страницу и проверьте назначения.");
+      }
+      const attribution = readPostAttribution(post) ?? {
+        organizations: [], people: [], contacts: [], sourceUsage: "unknown" as const,
+      };
+      const resolver = new ImportedOrganizerResolverService(
+        manager.getRepository(OrganizerEntity), manager.getRepository(UserEntity),
+        manager.getRepository(OrganizerAliasEntity), manager.getRepository(OrganizerExternalIdentityEntity),
+        manager.getRepository(TelegramAccountEntity), manager.getRepository(ImportSourceEntity),
+      );
+      const selected = new Map<string, OrganizerEntity>();
+      for (const ref of new Set([input.organizerRef, ...(input.leaderRefs ?? [])])) {
+        if (ref) selected.set(ref, await resolver.profileForOption(attribution, ref, trip.cityId));
+      }
+      const organizer = input.organizerRef ? selected.get(input.organizerRef) : null;
+      if (organizer && await manager.exists(ImportSourceEntity, { where: { fallbackOrganizerId: organizer.id } })) {
+        throw new BadRequestException("Выберите реальный клуб или человека вместо профиля источника");
+      }
+      const leaders = input.leaderRefs?.map(ref => ({ profile: selected.get(ref)!, isPrimary: ref === input.primaryLeaderRef }));
+      if (leaders?.some(leader => leader.profile.kind !== "person")) {
+        throw new BadRequestException("Ведущим может быть только человек");
+      }
+      if (leaders && new Set(leaders.map(leader => leader.profile.id)).size !== leaders.length) {
+        throw new BadRequestException("Один и тот же ведущий выбран дважды");
+      }
+      if (input.primaryLeaderRef && !input.leaderRefs?.includes(input.primaryLeaderRef)) {
+        throw new BadRequestException("Отметьте основного ведущего в списке ведущих");
+      }
+      if (organizer) {
+        trip.organizerId = organizer.id;
+        trip.importedOrganizerId = organizer.id;
+      }
+      if (input.registrationUrl !== undefined) {
+        trip.externalRegistrationUrl = input.registrationUrl;
+      }
+      // Manual attribution must survive the channel editing its post afterwards.
+      trip.sourceSyncMode = "compare";
+      await manager.save(TripEntity, trip);
+
+      if (leaders) {
+        // Only imported and previously manual assignments are replaced; a club's own stay.
+        await manager.delete(TripLeaderEntity, {
+          tripId: trip.id,
+          source: In(["telegram_import", "manual"]), status: "active", canManage: false, isPublic: true,
+        });
+        let hasPrimary = false;
+        for (const leader of leaders) {
+          const isPrimary: boolean = leader.isPrimary && !hasPrimary;
+          hasPrimary ||= isPrimary;
+          await manager.save(TripLeaderEntity, manager.create(TripLeaderEntity, {
+            tripId: trip.id,
+            personOrganizerId: leader.profile.id,
+            status: "active",
+            isPrimary,
+            isPublic: true,
+            canManage: false,
+            source: "manual",
+          }));
+        }
+      }
+
+      if (organizer) post.attributionStatus = "resolved";
+      post.attributionReviewedAt = new Date();
+      post.attributionReviewedByUserId = actorId;
+      post.organizerResolution = {
+        ...(post.organizerResolution ?? {}),
+        status: post.attributionStatus,
+        organizerId: trip.organizerId,
+        algorithmVersion: "manual-attribution-v2",
+        reasons: ["manual_moderation_edit"],
+      };
+      await manager.save(ImportedPostEntity, post);
+      if (leaders) await refreshImportedLeaders(manager, trip.id);
+      await AuditService.record(manager, {
+        actorUserId: actorId,
+        organizerId: trip.organizerId,
+        tripId: trip.id,
+        action: "import.attribution_reviewed",
+        targetType: "imported_post",
+        targetId: post.id,
+        metadata: {
+          organizerRef: input.organizerRef ?? null,
+          leaderRefs: input.leaderRefs ?? null,
+          registrationUrl: input.registrationUrl ?? null,
+          source: "moderation",
+        },
+      });
+      return { tripId: trip.id, organizerId: trip.organizerId, status: post.attributionStatus ?? "unknown" };
+    });
+
+    await this.safelyNotify(() => this.notificationsService.enqueueOrganizerEvent({
+      type: "attribution_reviewed", recipientUserIds: [actorId], critical: false,
+      organizerId: result.organizerId, tripId: result.tripId,
+      deduplicationKey: `attribution:${postId}`,
+    }));
+    return result;
+  }
+
+  private preview(post: ImportedPostEntity, trip: TripEntity): SourceRevisionPreview {
+    const revision = post.sourceRevision!;
+    const kind = revision.kind === "trip" || revision.kind === "cancellation" ? revision.kind : "unrecognized";
+    const fields = kind === "trip" ? deserializeSourceRevision(revision) : null;
+    const changes = fields ? this.tripsService.previewManagedSourceChanges(trip, fields) : [];
+    const version = hashText(JSON.stringify([post.id, post.sourceRevisionReceivedAt, revision, trip.updatedAt,
+      trip.status, trip.managementMode, trip.organizerId, changes]));
+    const active = ["published", "pending_review"].includes(trip.status) && trip.startAt.getTime() > Date.now();
+    const canApply = trip.sourceSyncMode === "compare" && active && (kind === "cancellation" ||
+      (!!fields && fields.startAt.getTime() > Date.now() && changes.length > 0));
+    return { version, kind, changes, canApply };
+  }
+
+  async previewSourceRevision(id: string, actor: { id: string; role: "user" | "admin" }) {
+    await this.tripsService.assertCanReviewSourceRevision(id, actor);
+    const post = await this.postsRepository.createQueryBuilder("post")
+      .innerJoinAndSelect("post.trip", "trip")
+      .where("post.tripId = :id AND post.sourceRevision IS NOT NULL", { id })
+      .orderBy("post.sourceRevisionReceivedAt", "DESC").addOrderBy("post.id", "DESC").getOne();
+    if (!post?.trip) throw new NotFoundException("Изменения уже обработаны");
+    return this.preview(post, post.trip);
+  }
+
   async reviewSourceRevision(
     id: string,
     apply: boolean,
     actor: { id: string; role: "user" | "admin" },
+    version: string,
   ) {
-    let cancelledTrip: TripEntity | null = null;
     const result = await this.dataSource.transaction(async (manager) => {
       const post = await manager.getRepository(ImportedPostEntity).createQueryBuilder("post")
-        .leftJoinAndSelect("post.trip", "trip")
+        .innerJoinAndSelect("post.trip", "trip")
+        .leftJoinAndSelect("trip.routeFiles", "routeFiles")
         .where("post.tripId = :id AND post.sourceRevision IS NOT NULL", { id })
-        .orderBy("post.sourceRevisionReceivedAt", "DESC")
-        .setLock("pessimistic_write", undefined, ["post"])
+        .orderBy("post.sourceRevisionReceivedAt", "DESC").addOrderBy("post.id", "DESC")
+        .setLock("pessimistic_write", undefined, ["post", "trip"])
         .getOne();
       if (!post?.tripId || !post.sourceRevision || !post.trip) throw new NotFoundException("Source revision not found");
       await this.tripsService.assertCanReviewSourceRevision(post.tripId, actor);
+      const preview = this.preview(post, post.trip);
+      if (preview.version !== version) throw new ConflictException("Данные изменились. Сравните новую версию ещё раз.");
+      const before = snapshotTripKeyFields(post.trip);
+      let updated: TripEntity | undefined;
+      if (apply && !preview.canApply) throw new BadRequestException("Эту версию нельзя применить автоматически");
       if (apply) {
         const revision = post.sourceRevision;
         if (revision.kind === "cancellation") {
-          cancelledTrip = await this.tripsService.transition(post.tripId, "cancelled", actor, manager);
+          updated = await this.tripsService.transition(post.tripId, "cancelled", actor, manager);
         } else if (revision.kind === "trip") {
-          await this.tripsService.applyManagedSourceRevision(
+          updated = await this.tripsService.applyManagedSourceRevision(
             post.tripId,
             deserializeSourceRevision(revision),
             actor,
@@ -468,13 +626,15 @@ export class TripImportsService {
         action: apply ? "import.source_revision_applied" : "import.source_revision_dismissed",
         targetType: "imported_post",
         targetId: post.id,
-        metadata: {},
+        metadata: { version, kind: preview.kind, fields: preview.changes.map(change => change.field) },
       });
-      return { tripId: post.tripId, organizerId: post.trip.organizerId };
+      return { tripId: post.tripId, organizerId: post.trip.organizerId, updated, before };
     });
-    if (cancelledTrip) {
-      const trip = cancelledTrip as TripEntity;
+    const trip = result.updated;
+    if (trip?.status === "cancelled") {
       await this.safelyNotify(() => this.notificationsService.enqueueTripCancelled(trip));
+    } else if (trip?.status === "published") {
+      await this.safelyNotify(() => this.notificationsService.enqueueTripKeyChanges(trip, result.before));
     }
     await this.safelyNotify(() => this.notificationsService.enqueueOrganizerEvent({
       type: apply ? "source_revision_applied" : "source_revision_dismissed",
@@ -482,7 +642,7 @@ export class TripImportsService {
       organizerId: result.organizerId,
       tripId: result.tripId,
       critical: false,
-      deduplicationKey: `source-review:${id}:${apply}`,
+      deduplicationKey: `source-review:${id}:${version}:${apply}`,
     }));
     return { id, tripId: result.tripId, applied: apply };
   }

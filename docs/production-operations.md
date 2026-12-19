@@ -213,7 +213,7 @@ The workflow runs on push to `main` and can also be started manually with
 `workflow_dispatch`. It connects over SSH as `deploy` and runs:
 
 ```bash
-sudo /usr/local/bin/biketrips-deploy
+sudo /usr/local/bin/biketrips-deploy "$GITHUB_SHA"
 ```
 
 Required GitHub Actions secrets:
@@ -223,15 +223,21 @@ Required GitHub Actions secrets:
 - `SERVER_SSH_KEY`: private SSH key whose public key is in
   `/home/deploy/.ssh/authorized_keys`.
 
-The server deploy script:
+Install the reviewed `ops/deploy/biketrips-deploy` as root-owned
+`/usr/local/bin/biketrips-deploy` (0755) before enabling this workflow.
+The command checks the supplied revision against origin/main, builds a separate
+directory, and verifies the revision again. PostgreSQL and Redis must be running.
+After stopping application services it takes and verifies a fresh backup.
 
-1. Fetches and hard-resets `/srv/biketrips/app` to `origin/main`.
-2. Starts Postgres and Redis through production Docker Compose.
-3. Runs `npm ci`.
-4. Loads `/etc/biketrips/biketrips.env` into the build environment.
-5. Builds workspaces.
-6. Runs API migrations.
-7. Restarts API, web, and bot systemd services.
+For the first switch from migration 21, the script runs preflight, clones the
+stopped database, migrates the clone, compares it with the original and boots
+the compiled API context without the importer. It renames the databases and
+switches application directories only after validation. The original database
+and application directory are kept under timestamped names. Release reports
+are under `/var/backups/biketrips/release-<UTC stamp>`. Subsequent releases
+migrate in place after backup. No automatic rollback is attempted after
+opening the services to writes. See [the first switch runbook](organizer-access-switch-runbook.md)
+before recovery. Review retention of previous builds and databases after acceptance.
 
 The env file must be loaded before `npm run build` because Next.js inlines
 `NEXT_PUBLIC_*` variables into the browser bundle at build time. Runtime

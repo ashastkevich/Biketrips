@@ -53,6 +53,11 @@ async function seed() {
        (organizer_id, provider, external_id, handle, normalized_url, is_verified, metadata)
      VALUES ('00000000-0000-4000-8000-000000000201', 'telegram_channel', '-1009000000001', 'e2e_imported_club', 'https://t.me/e2e_imported_club', false, '{}')`,
   );
+  await client.query(
+    `INSERT INTO organizers (id, user_id, display_name, kind, is_claimed, is_verified, city_id)
+     VALUES ('00000000-0000-4000-8000-000000000209', $1, 'E2E Duplicate', 'club', false, false, $2)`,
+    [users[6][0], cityId],
+  );
   if (!cityId) throw new Error("E2E seed requires a city");
   const channel = await client.query("SELECT id FROM organizers WHERE kind = 'channel' ORDER BY created_at LIMIT 1");
   const channelId = channel.rows[0]?.id;
@@ -110,17 +115,19 @@ async function seed() {
          (id, title, description, start_at, start_location_name, public_slug, city_id, source, source_url,
           external_registration_url, status, moderation_status, organizer_id, import_source_id, management_mode, source_sync_mode)
        VALUES ($1, $2, 'Импортированная поездка для E2E', '2099-09-20T07:00:00.000Z', 'Старт E2E', $3, $4,
-          'telegram_import', $5, $5, 'published', 'approved', $6,
+          'telegram_import', $5, $5, 'pending_review', 'pending_review', $6,
           '00000000-0000-4000-8000-000000000301', 'platform', 'automatic')`,
       [tripId, suffix === 1 ? "E2E Source Ride" : "E2E Club Leader Ride", suffix === 1 ? "e2e-source-ride" : "e2e-club-leader-ride", cityId, `https://t.me/e2e_source/${suffix}`, channelId],
     );
     await client.query(
       `INSERT INTO imported_posts
          (id, source_id, message_id, url, posted_at, text, text_hash, status, trip_id, extracted_at,
-          attribution_status, organizer_resolution, source_revision, source_revision_received_at)
+          attribution_status, organizer_resolution, source_revision, source_revision_received_at, extraction)
        VALUES ($1, '00000000-0000-4000-8000-000000000301', $2, $3, NOW(), $4, $5, 'imported', $6, NOW(),
-          'needs_review', $7::jsonb, $8::jsonb, CASE WHEN $8::jsonb IS NULL THEN NULL ELSE NOW() END)`,
-      [`00000000-0000-4000-8000-00000000040${suffix}`, suffix, `https://t.me/e2e_source/${suffix}`, suffix === 1 ? "E2E Source Ride" : "E2E Club Leader Ride", `e2e-hash-${suffix}`, tripId, JSON.stringify(resolution), suffix === 1 ? JSON.stringify(revision) : null],
+          'needs_review', $7::jsonb, $8::jsonb, CASE WHEN $8::jsonb IS NULL THEN NULL ELSE NOW() END,
+          jsonb_build_object('kind','single_trip','trip',jsonb_build_object('clubName','E2E Imported Club',
+            'leaderUsernames',CASE WHEN $2::integer=1 THEN '["legacy_handle"]'::jsonb ELSE '[]'::jsonb END)))`,
+      [`00000000-0000-4000-8000-00000000040${suffix}`, suffix, `https://t.me/e2e_source/${suffix}`, suffix === 1 ? "E2E Source Ride" : "E2E Club Leader Ride", `e2e-hash-${suffix}`, tripId, JSON.stringify(resolution), JSON.stringify(suffix === 1 ? revision : { kind: "cancellation" })],
     );
   }
   await client.query(

@@ -18,6 +18,8 @@ const responsiveCaptures = [
   ["E2E-003", "club-team-desktop", 1440, 1000],
   ["E2E-004", "trip-editor-tablet", 768, 1024],
   ["E2E-006", "leading-mobile-wide", 430, 932],
+  ["Registry search", "registry-mobile", 390, 844],
+  ["Registry search", "registry-desktop", 1440, 1000],
   ["E2E-009", "claim-mobile", 360, 800],
   ["E2E-010", "import-takeover-desktop", 1440, 1000],
   ["E2E-011", "public-trip-mobile", 390, 844],
@@ -88,6 +90,16 @@ test("E2E-003 invites and accepts admin and trip organizer", async ({ page }) =>
   await expect(page.getByText("E2E Organizer", { exact: true })).toBeVisible();
 });
 
+test("owner can cancel a pending promotion without changing the member role", async ({ page }) => {
+  await as(page, accounts.owner);
+  await page.goto(`/clubs/${clubId}`);
+  await page.getByRole("button", { name: "Пригласить администратором" }).click();
+  await page.getByRole("button", { name: "Отменить приглашение" }).click();
+  await expect(page.getByText("Изменения сохранены.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Ожидают принятия" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Пригласить администратором" })).toBeVisible();
+});
+
 test("E2E-005 organizer creates a club trip without losing the club context", async ({ page }) => {
   await as(page, accounts.organizer);
   await createTrip(page, clubTripTitle, `Клуб · ${clubName}`);
@@ -148,9 +160,19 @@ test("E2E-007 leader sees only the assigned trip participants", async ({ page })
 test("E2E-008 transfers ownership with reauthentication and preserves the previous owner as admin", async ({ page }) => {
   await as(page, accounts.owner);
   await page.goto(`/clubs/${clubId}`);
+  let deliveredCode = "";
+  await page.route("**/api/auth/email/request", async route => {
+    const response = await route.fetch();
+    deliveredCode = (await response.json()).devCode;
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.getByRole("link", { name: "Подтвердить личность по email" }).first().click();
+  await page.getByRole("button", { name: "Получить код" }).click();
+  await expect(page.getByLabel("Код из письма")).toBeVisible();
+  await page.getByLabel("Код из письма").fill(deliveredCode);
+  await page.getByRole("button", { name: "Подтвердить", exact: true }).click();
   await page.getByLabel("Telegram нового владельца").fill(accounts.organizer.telegram);
   await page.getByLabel("Ваша роль после передачи").selectOption("admin");
-  await page.locator('section:has(h2:text("Передать владение"))').getByLabel("Токен повторного подтверждения").fill(accessToken(accounts.owner, true));
   await page.getByRole("button", { name: "Создать передачу владения" }).click();
   const href = await invitationHref(page);
   await as(page, accounts.organizer);
@@ -164,6 +186,48 @@ test("E2E-008 transfers ownership with reauthentication and preserves the previo
   expect(members.filter((member) => member.role === "owner" && member.status === "active")).toHaveLength(1);
 });
 
+
+test("Registry search and manual assignment keep the imported ride on the platform", async ({ page }) => {
+  await as(page, accounts.platform);
+  await page.goto("/admin/registry?tab=clubs");
+  await expect(page.getByRole("link", { name: /E2E Imported Club/ })).toBeVisible();
+  await page.getByRole("link", { name: /Поездки ·/ }).click();
+  await expect(page.getByRole("heading", { name: "Все импортированные поездки" })).toBeVisible();
+  await page.getByLabel("Причина").selectOption("legacy_unmatched_leader");
+  await page.getByLabel("Поиск").fill("E2E Source Ride");
+  await page.getByRole("button", { name: "Найти" }).click();
+  await expect(page.getByText("Найдено · 1", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "E2E Source Ride" }).click();
+  await expect(page.getByText("Исходный анонс")).toBeVisible();
+  await page.getByRole("combobox", { name: "Организатор" }).selectOption("organization:0");
+  await page.getByRole("button", { name: "Сохранить действующих лиц" }).click();
+  await expect(page.getByText("Назначения сохранены")).toBeVisible();
+});
+
+test("Registry merge requires reauthentication and archives only the duplicate", async ({ page }) => {
+  await as(page, accounts.platform);
+  await page.goto("/admin/registry?tab=profiles&q=Duplicate");
+  await page.getByRole("link", { name: "Проверить дубль" }).click();
+  await page.getByLabel("Какой профиль оставить").selectOption("00000000-0000-4000-8000-000000000201");
+  await page.getByRole("button", { name: "Проверить выбор" }).click();
+  await expect(page.getByRole("button", { name: "Объединить профили" })).toHaveCount(0);
+  let code = "";
+  await page.route("**/api/auth/email/request", async route => {
+    const response = await route.fetch();
+    code = (await response.json()).devCode;
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.getByRole("link", { name: "Подтвердить личность для объединения" }).click();
+  await page.getByRole("button", { name: "Получить код" }).click();
+  await expect(page.getByLabel("Код из письма")).toBeVisible();
+  await page.getByLabel("Код из письма").fill(code);
+  await page.getByRole("button", { name: "Подтвердить", exact: true }).click();
+  await page.getByLabel("Проверил совпадение и направление объединения").check();
+  await page.getByRole("button", { name: "Объединить профили" }).click();
+  await expect(page.getByText("Профили объединены")).toBeVisible();
+  await expect(page.getByRole("link", { name: /E2E Duplicate/ })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /E2E Imported Club/ })).toBeVisible();
+});
 
 test("E2E-009 claims an imported club through verified Telegram ownership", async ({ page }) => {
   const importedClubId = "00000000-0000-4000-8000-000000000201";
@@ -181,6 +245,21 @@ test("E2E-009 claims an imported club through verified Telegram ownership", asyn
   expect(profile).toMatchObject({ isVerified: true, isClaimable: false });
 });
 
+test("owner approves a request for trip organizer access", async ({ page }) => {
+  const id = "00000000-0000-4000-8000-000000000201";
+  await as(page, accounts.participant);
+  await page.goto(`/organizers/${id}/claim`);
+  await page.getByLabel("Сообщение владельцу").fill("Хочу проводить поездки");
+  await page.getByRole("button", { name: "Запросить доступ" }).click();
+  await expect(page.getByText("Запрос доступа сохранён")).toBeVisible();
+  await as(page, accounts.claimant);
+  await page.goto(`/clubs/${id}`);
+  await expect(page.getByText("Хочу проводить поездки")).toBeVisible();
+  await page.getByRole("button", { name: "Назначить организатором" }).click();
+  await expect(page.getByText("Изменения сохранены.")).toBeVisible();
+  await expect(page.getByText(accounts.participant.name, { exact: true })).toBeVisible();
+});
+
 test("E2E-010 attributes, takes over and reviews an imported trip", async ({ page }) => {
   await as(page, accounts.platform);
   await attributeImportedPost(page, "E2E Source Ride");
@@ -188,7 +267,9 @@ test("E2E-010 attributes, takes over and reviews an imported trip", async ({ pag
   await page.goto("/trips/e2e-source-ride");
   await page.getByRole("button", { name: "Взять управление поездкой" }).click();
   await expect(page.getByText("Управление передано клубу", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Применить версию источника" }).click();
+  await expect(page.locator("details").filter({ hasText: "место старта" })).toContainText("Новый старт E2E");
+  await expect(page.locator("details").filter({ hasText: "название" })).toContainText("E2E Source Ride Updated");
+  await page.getByRole("button", { name: "Применить изменения" }).click();
   await expect(page.getByText("Версия источника обработана", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "E2E Source Ride Updated" })).toBeVisible();
   const trip = await api<{ managementMode: string; sourceSyncMode: string; hasSourceRevision: boolean }>(accounts.claimant, "/trips/00000000-0000-4000-8000-000000000501");
@@ -205,6 +286,28 @@ test("E2E-011 publishes club and leader attribution without granting membership"
   await expect(page.getByRole("link", { name: accounts.leader.name, exact: true })).toBeVisible();
   const members = await api<Array<{ user: { name: string } }>>(accounts.claimant, "/organizers/00000000-0000-4000-8000-000000000201/members");
   expect(members.some((member) => member.user.name === accounts.leader.name)).toBe(false);
+});
+
+test("platform can dismiss a cancellation before handing over the ride", async ({ page }) => {
+  await as(page, accounts.claimant);
+  await page.goto("/trips/e2e-club-leader-ride");
+  await expect(page.getByRole("button", { name: "Подтвердить отмену поездки" })).toHaveCount(0);
+  await as(page, accounts.platform);
+  await page.goto("/trips/e2e-club-leader-ride");
+  await expect(page.getByText("В источнике поездку отменили", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Подтвердить отмену поездки" })).toBeVisible();
+  await page.getByRole("button", { name: "Оставить текущую версию" }).click();
+  await expect(page.getByText("Версия источника обработана", { exact: true })).toBeVisible();
+  const trip = await api<{ status: string; hasSourceRevision: boolean }>(accounts.platform, "/trips/00000000-0000-4000-8000-000000000502");
+  expect(trip).toMatchObject({ status: "published", hasSourceRevision: false });
+});
+
+test("registry filters published trips and keeps the club-managed ride read-only", async ({ page }) => {
+  await as(page, accounts.platform);
+  await page.goto("/admin/registry?state=published");
+  await page.getByRole("link", { name: "E2E Source Ride Updated" }).click();
+  await expect(page.getByText("Назначения меняет команда организатора.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Сохранить действующих лиц" })).toHaveCount(0);
 });
 
 test("E2E-012 revokes the previous owner and rejects a stale session mutation", async ({ page }) => {
@@ -231,9 +334,11 @@ test("E2E-012 revokes the previous owner and rejects a stale session mutation", 
 });
 
 async function attributeImportedPost(page: Page, title: string): Promise<void> {
-  await page.goto("/admin/imports");
-  const post = page.locator("li").filter({ hasText: title }).first();
-  await post.getByLabel("Атрибуция организатора").selectOption("00000000-0000-4000-8000-000000000201");
-  await post.getByRole("button", { name: "Сохранить атрибуцию" }).click();
-  await expect(page.getByText("Атрибуция сохранена", { exact: true })).toBeVisible();
+  await page.goto("/admin/moderation");
+  const card = page.locator("article").filter({ hasText: title });
+  await card.getByRole("combobox", { name: "Организатор" }).selectOption("organization:0");
+  await card.getByRole("button", { name: "Сохранить действующих лиц" }).click();
+  await expect(page).toHaveURL(/attributionSaved=1/);
+  await card.getByRole("button", { name: "Опубликовать" }).click();
+  await expect(page.getByText("Решение сохранено")).toBeVisible();
 }

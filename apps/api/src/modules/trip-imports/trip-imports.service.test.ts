@@ -97,9 +97,10 @@ function setup(options: { existing?: Partial<ImportedPostEntity>; result?: PostE
   const sourcesRepository = {
     find: vi.fn().mockResolvedValue([source]),
     findOneOrFail: vi.fn().mockResolvedValue(source),
-    save: vi.fn(async (value: ImportSourceEntity) => value),
+    update: vi.fn(async () => ({ affected: 1 })),
   };
   const tripsService = {
+    getBySlugOrId: vi.fn().mockResolvedValue({ managementMode: "platform", sourceSyncMode: "automatic" }),
     createImported: vi.fn().mockResolvedValue({ id: "trip-1" }),
     findImportedBySourceUrl: vi.fn().mockResolvedValue(null),
     updateImported: vi.fn().mockResolvedValue("revision"),
@@ -194,6 +195,7 @@ describe("TripImportsService", () => {
     const past = setup({ result: extraction({ trip: { ...trip, startDate: "2020-10-21" } }) });
     await past.service.runSource(source);
     expect(past.saved.at(-1)).toMatchObject({ status: "skipped", skipReason: "Поездка уже прошла" });
+    expect(past.importedOrganizers.resolve).not.toHaveBeenCalled();
     expect(past.tripsService.createImported).not.toHaveBeenCalled();
   });
 
@@ -239,7 +241,7 @@ describe("TripImportsService", () => {
       skipReason: "API 529: overloaded",
       textHash: "",
     });
-    expect(sourcesRepository.save).toHaveBeenCalledWith(
+    expect(sourcesRepository.update).toHaveBeenCalledWith({ id: source.id },
       expect.objectContaining({ lastError: null, lastRunAt: expect.any(Date) }),
     );
   });
@@ -284,6 +286,34 @@ describe("TripImportsService", () => {
 
 
 describe("TripImportsService attribution edge cases", () => {
+  it("releases the import lock if run metadata cannot be saved", async () => {
+    const { service, sourcesRepository, lockRunner } = setup();
+    sourcesRepository.update.mockRejectedValueOnce(new Error("storage failure"));
+    await expect(service.runSource(source)).rejects.toThrow("storage failure");
+    expect(lockRunner.query).toHaveBeenLastCalledWith(expect.stringContaining("pg_advisory_unlock"), expect.any(Array));
+    expect(lockRunner.release).toHaveBeenCalledOnce();
+  });
+
+  it("discards a stale cancellation when a newer edit fails extraction", async () => {
+    const { service, saved } = setup({
+      existing: { id: "p", tripId: "t", textHash: "old", sourceRevision: { kind: "cancellation" } },
+      result: null,
+    });
+    await expect(service.runSource(source)).resolves.toMatchObject({ errors: 1 });
+    expect(saved.at(-1)).toMatchObject({ sourceRevision: null, sourceRevisionReceivedAt: null, status: "error" });
+  });
+
+  it("compares managed edits without creating new organizer profiles", async () => {
+    const { service, saved, tripsService, importedOrganizers } = setup({
+      existing: { id: "p", tripId: "t", textHash: "old" },
+    });
+    tripsService.getBySlugOrId.mockResolvedValueOnce({ managementMode: "organizer", sourceSyncMode: "compare" });
+    await service.runSource(source);
+    expect(importedOrganizers.resolve).not.toHaveBeenCalled();
+    expect(tripsService.updateImported).not.toHaveBeenCalled();
+    expect(saved.at(-1)?.sourceRevision).toMatchObject({ kind: "trip" });
+  });
+
   it("IMP-020 stores a source revision instead of overwriting after takeover", async () => {
     const { service, saved, tripsService } = setup({
       existing: { id: "post-1", status: "imported", textHash: "old", tripId: "trip-1" },
@@ -306,15 +336,15 @@ describe("TripImportsService attribution edge cases", () => {
     expect(saved.at(-1)?.sourceRevision).toMatchObject({ kind: "cancellation" });
   });
 
-  it("IMP-022 creates a trip with unknown organizer and preserves source linkage", async () => {
+  it("IMP-022 keeps an unconfirmed attribution but still gives the trip an organizer and a source", async () => {
     const { service, tripsService, importedOrganizers } = setup();
     importedOrganizers.resolve.mockResolvedValueOnce({
-      status: "unknown", organizerId: null, leaderPersonOrganizerIds: [], leaders: [],
-      candidates: [], reasons: ["no_explicit_organizer"], algorithmVersion: "test-v1",
+      status: "unknown", organizerId: "channel-candidate", leaderPersonOrganizerIds: [], leaders: [],
+      candidates: [], reasons: ["no_explicit_organizer_channel_fallback"], algorithmVersion: "test-v1",
     });
     await service.runSource(source);
     expect(tripsService.createImported.mock.calls[0]?.[1]).toMatchObject({
-      importSourceId: "source-1", organizerId: null, importedOrganizerId: null,
+      importSourceId: "source-1", organizerId: "channel-candidate", importedOrganizerId: "channel-candidate",
     });
   });
 

@@ -33,6 +33,14 @@ describe("serializeOrganizerProfile", () => {
     }
   });
 
+  it("offers a manual claim for an imported club without a Telegram handle", () => {
+    const club = createOrganizer({ kind: "club", isClaimed: false });
+    const trips = { upcomingTrips: [], pastTrips: [], completedTripsCount: 0 };
+    expect(serializeOrganizerProfile(club, trips).isClaimable).toBe(true);
+    club.archivedAt = new Date();
+    expect(serializeOrganizerProfile(club, trips).isClaimable).toBe(false);
+  });
+
   it("falls back to the organizer display name and leaves optional fields empty", () => {
     const organizer = createOrganizer({ bio: null });
     organizer.user = { ...organizer.user, name: undefined, avatarUrl: null, city: null } as unknown as UserEntity;

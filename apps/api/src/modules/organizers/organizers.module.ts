@@ -2,6 +2,7 @@ import { forwardRef, Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
 import { NotificationsModule } from "../notifications/notifications.module.js";
+import { ImportSourceEntity } from "../../infrastructure/database/entities/import-source.entity.js";
 import { OrganizerAliasEntity } from "../../infrastructure/database/entities/organizer-alias.entity.js";
 import { OrganizerExternalIdentityEntity } from "../../infrastructure/database/entities/organizer-external-identity.entity.js";
 import { OrganizerMembershipEntity } from "../../infrastructure/database/entities/organizer-membership.entity.js";
@@ -33,6 +34,7 @@ import { TripLeadersService } from "./trip-leaders.service.js";
   imports: [
     forwardRef(() => NotificationsModule),
     TypeOrmModule.forFeature([
+      ImportSourceEntity,
       OrganizerAliasEntity,
       OrganizerExternalIdentityEntity,
       OrganizerMembershipEntity,

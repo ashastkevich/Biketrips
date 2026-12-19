@@ -158,7 +158,9 @@ export class ImportedOrganizersService {
 
 /** Lowercase username without "@", or null when it is not a valid Telegram username. */
 export function normalizeTelegramUsername(value: string | null | undefined): string | null {
-  const username = value?.trim().replace(/^@/, "").toLowerCase() ?? "";
+  // Posts usually give a link rather than a bare handle: https://t.me/Name, t.me/Name.
+  const withoutLink = (value?.trim() ?? "").replace(/^(https?:\/\/)?(t\.me|telegram\.me)\//i, "");
+  const username = withoutLink.replace(/^@/, "").replace(/\/+$/, "").toLowerCase();
   return /^[a-z][a-z0-9_]{3,31}$/.test(username) ? username : null;
 }
 

@@ -94,6 +94,22 @@ export class ClubsController {
     });
   }
 
+  @Get(":id/invitations")
+  @UseGuards(JwtAuthGuard)
+  pending(@Param("id", new ParseUUIDPipe()) id: string, @Req() request: { user: OrganizerAccessActor }) {
+    return this.clubsService.pendingInvitations(id, request.user);
+  }
+
+  @Post(":id/members/:membershipId/demote")
+  @UseGuards(JwtAuthGuard)
+  demote(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Param("membershipId", new ParseUUIDPipe()) membershipId: string,
+    @Req() request: { user: OrganizerAccessActor },
+  ) {
+    return this.clubsService.demoteAdmin(id, membershipId, request.user);
+  }
+
   @Post(":id/invitations")
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()

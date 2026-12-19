@@ -11,9 +11,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
   deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tested commit is still main
+        run: test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
       - name: Deploy over SSH
         env:
           SERVER_HOST: ${{ secrets.SERVER_HOST }}
@@ -29,4 +36,4 @@ jobs:
           ssh-keyscan -H "$SERVER_HOST" >> ~/.ssh/known_hosts
 
           ssh -i ~/.ssh/biketrips_deploy "$SERVER_USER@$SERVER_HOST" \
-            'sudo /usr/local/bin/biketrips-deploy'
+            "sudo -n /usr/local/bin/biketrips-deploy $GITHUB_SHA"

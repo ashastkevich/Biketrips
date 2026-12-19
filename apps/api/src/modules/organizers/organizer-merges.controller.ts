@@ -1,4 +1,4 @@
-import { Body, Controller, Param, ParseUUIDPipe, Post, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Inject, Param, ParseUUIDPipe, Post, Req, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { IsString } from "class-validator";
 
@@ -16,7 +16,7 @@ class MergeOrganizerDto {
 @UseGuards(JwtAuthGuard)
 @Controller("admin/organizers")
 export class OrganizerMergesController {
-  constructor(private readonly merges: OrganizerMergesService) {}
+  constructor(@Inject(OrganizerMergesService) private readonly merges: OrganizerMergesService) {}
 
   @Post(":id/merge/:targetId")
   merge(

@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Install as root:root 0755 in /usr/local/bin. Only deploy the tested origin/main.
+set -euo pipefail
+sha=${1:?expected tested main SHA}
+[[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+exec 9>/run/lock/biketrips-deploy.lock
+flock -n 9
+root=/srv/biketrips
+app=$root/app
+stamp=$(date -u +%Y%m%d%H%M%S)
+next=$root/build-$stamp
+previous=$root/previous-$stamp
+candidate=biketrips_next_$stamp
+old=biketrips_before_$stamp
+services=(biketrips-bot.service biketrips-web.service biketrips-api.service)
+pg() { docker exec biketrips-postgres psql -X -qAt -v ON_ERROR_STOP=1 -U biketrips -d "$1" -c "$2"; }
+as_deploy() { sudo -H -u deploy "$@"; }
+check_head() {
+  as_deploy git -C "$app" fetch origin main
+  test "$(as_deploy git -C "$app" rev-parse origin/main)" = "$sha"
+}
+check_head
+revision=$(pg biketrips 'SELECT max(timestamp) FROM migrations')
+first=false
+if [[ $revision == 1739400000000 ]]; then
+  first=true
+  test "$(pg biketrips 'SELECT count(*) FROM migrations')" = 21
+fi
+# Build outside the running tree. Retain origin and the previous local git history.
+mkdir "$next"
+chown deploy:deploy "$next"
+as_deploy cp -a "$app/.git" "$next/"
+cd "$next"
+as_deploy git reset --hard "$sha"
+as_deploy npm ci
+set -a
+. /etc/biketrips/biketrips.env
+set +a
+run() { sudo -E -H -u deploy "$@"; }
+run node -e 'const u=new URL(process.env.DATABASE_URL); if(!["localhost","127.0.0.1"].includes(u.hostname)||u.pathname!=="/biketrips"||!["","5432"].includes(u.port)) process.exit(1)'
+run npm run build
+check_head
+test "$(pg biketrips 'SELECT max(timestamp) FROM migrations')" = "$revision"
+test "$(as_deploy git rev-parse HEAD)" = "$sha"
+reports=/var/backups/biketrips/release-$stamp
+install -m 700 -d "$reports"
+echo "Prepared $sha. Release records: $reports"
+# The trap can restore the old pair until public services are started. Never
+# automatically revert after that point, as new writes could have arrived.
+resume_previous() {
+  local rc=$?
+  trap - EXIT
+  if [[ -d "$previous" ]]; then
+    if [[ -d "$app" ]]; then mv "$app" "$next"; fi
+    mv "$previous" "$app"
+  fi
+  if $first && [[ $(pg postgres "SELECT count(*) FROM pg_database WHERE datname='$old'") == 1 ]]; then
+    if [[ $(pg postgres "SELECT count(*) FROM pg_database WHERE datname='biketrips'") == 1 ]]; then
+      pg postgres "ALTER DATABASE biketrips RENAME TO $candidate"
+    fi
+    pg postgres "ALTER DATABASE $old RENAME TO biketrips"
+  fi
+  if [[ $(pg biketrips 'SELECT max(timestamp) FROM migrations') == "$revision" ]]; then
+    systemctl start biketrips-api.service biketrips-web.service biketrips-bot.service
+  fi
+  exit "$rc"
+}
+trap resume_previous EXIT
+systemctl stop "${services[@]}"
+test "$(pg postgres "SELECT count(*) FROM pg_stat_activity WHERE datname='biketrips' AND backend_type='client backend'")" = 0
+/usr/local/bin/biketrips-backup >"$reports/backup.log"
+backup=$(awk '/^Backup written to / {print $4}' "$reports/backup.log")
+[[ "$backup" =~ ^/var/backups/biketrips/daily/[0-9TZ-]+$ ]]
+(cd "$backup" && sha256sum -c SHA256SUMS)
+echo "Backup verified: $backup"
+if $first; then
+  run node apps/api/scripts/organizer-access-preflight.mjs >"$reports/preflight.log"
+  baseline=$(sed -n 's/^Preflight report: //p' "$reports/preflight.log")
+  test -s "$baseline"
+  # Use an exact physical clone of the stopped database including sequences.
+  docker exec biketrips-postgres createdb -U biketrips -T biketrips "$candidate"
+  pg postgres "ALTER DATABASE $candidate SET jit=off"
+  export ORGANIZER_ACCESS_BASELINE="$baseline"
+  export RELEASE_DATABASE="$candidate"
+  # Keep the connection string in the process environment, never in arguments.
+  run timeout 180 node --input-type=module >"$reports/migration.log" 2>&1 <<'JS'
+import { execFileSync } from "node:child_process";
+const url = new URL(process.env.DATABASE_URL);
+url.pathname = "/" + process.env.RELEASE_DATABASE;
+process.env.DATABASE_URL = url.href;
+execFileSync("npm", ["run", "migration:run", "-w", "@biketrips/api"], { stdio: "inherit" });
+execFileSync("node", ["apps/api/scripts/reconcile-organizer-access.mjs"], { stdio: "inherit" });
+JS
+  test "$(pg "$candidate" 'SELECT count(*) FROM migrations')" = 32
+  test "$(pg "$candidate" 'SELECT max(timestamp) FROM migrations')" = 1740500000000
+  # Smoke-test compiled Nest providers on the clone with no listener or import.
+  run timeout 40 node --input-type=module >"$reports/bootstrap.log" 2>&1 <<'JS'
+const url = new URL(process.env.DATABASE_URL);
+url.pathname = "/" + process.env.RELEASE_DATABASE;
+process.env.DATABASE_URL = url.href;
+process.env.TRIP_IMPORT_ENABLED = "false";
+const { NestFactory } = await import("@nestjs/core");
+const { AppModule } = await import("./apps/api/dist/app.module.js");
+const app = await NestFactory.createApplicationContext(AppModule, { logger: false, abortOnError: false });
+await app.close();
+JS
+  test "$(pg postgres "SELECT count(*) FROM pg_stat_activity WHERE datname IN ('biketrips','$candidate') AND backend_type='client backend'")" = 0
+  pg postgres "ALTER DATABASE biketrips RENAME TO $old"
+  pg postgres "ALTER DATABASE $candidate RENAME TO biketrips"
+  echo "Previous database: $old"
+else
+  run npm run migration:run -w @biketrips/api
+fi
+mv "$app" "$previous"
+mv "$next" "$app"
+cd "$app"
+trap - EXIT
+echo "Opening $sha. Previous application: $previous"
+systemctl start biketrips-api.service
+curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4000/health >/dev/null
+systemctl start biketrips-web.service
+curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3000/ >/dev/null
+systemctl start biketrips-bot.service
+systemctl is-active "${services[@]}"
+echo "Released $sha"

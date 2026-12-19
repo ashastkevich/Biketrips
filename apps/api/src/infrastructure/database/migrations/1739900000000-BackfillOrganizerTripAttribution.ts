@@ -113,6 +113,11 @@ export class BackfillOrganizerTripAttribution1739900000000 implements MigrationI
       INNER JOIN organizers imported ON imported.id = trip.imported_organizer_id
       WHERE trip.source <> 'native'
         AND imported.kind = 'person'
+        AND trip.management_mode = 'platform'
+        AND NOT EXISTS (
+          SELECT 1 FROM imported_posts processed
+          WHERE processed.trip_id = trip.id AND processed.organizer_resolution IS NOT NULL
+        )
         AND NOT EXISTS (
           SELECT 1 FROM trip_leaders existing
           WHERE existing.trip_id = trip.id AND existing.person_organizer_id = imported.id
@@ -129,10 +134,12 @@ export class BackfillOrganizerTripAttribution1739900000000 implements MigrationI
           lower(trim(both '@' from username.value)) AS username
         FROM imported_posts post
         INNER JOIN trips trip ON trip.id = post.trip_id
-        INNER JOIN organizers imported ON imported.id = trip.imported_organizer_id AND imported.kind = 'club'
-        CROSS JOIN LATERAL jsonb_array_elements_text(post.extraction -> 'leaderUsernames') WITH ORDINALITY AS username(value, ordinality)
+        INNER JOIN organizers imported ON imported.id = trip.imported_organizer_id AND imported.kind IN ('club', 'person')
+        CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(post.extraction #> '{trip,leaderUsernames}', post.extraction -> 'leaderUsernames')) WITH ORDINALITY AS username(value, ordinality)
         WHERE post.trip_id IS NOT NULL
-          AND jsonb_typeof(post.extraction -> 'leaderUsernames') = 'array'
+          AND post.organizer_resolution IS NULL
+          AND trip.management_mode = 'platform'
+          AND jsonb_typeof(COALESCE(post.extraction #> '{trip,leaderUsernames}', post.extraction -> 'leaderUsernames')) = 'array'
       ), ambiguous_usernames AS (
         -- Telegram handles are unique, but our column is case-sensitive. Two profiles
         -- sharing a lowercased handle make the match a coin flip: send it to review.
@@ -186,6 +193,7 @@ export class BackfillOrganizerTripAttribution1739900000000 implements MigrationI
       LEFT JOIN organizers imported ON imported.id = trip.imported_organizer_id
       WHERE post.trip_id = trip.id
         AND post.attribution_reviewed_at IS NULL
+        AND post.organizer_resolution IS NULL
         AND post.attribution_status IS DISTINCT FROM CASE
           WHEN trip.import_source_id IS NULL THEN 'needs_review'
           WHEN imported.id IS NULL THEN 'unknown'
@@ -199,11 +207,12 @@ export class BackfillOrganizerTripAttribution1739900000000 implements MigrationI
       UPDATE imported_posts post
       SET attribution_status = 'needs_review'
       WHERE post.attribution_reviewed_at IS NULL
+        AND post.organizer_resolution IS NULL
         AND post.attribution_status IS DISTINCT FROM 'needs_review'
-        AND jsonb_typeof(post.extraction -> 'leaderUsernames') = 'array'
+        AND jsonb_typeof(COALESCE(post.extraction #> '{trip,leaderUsernames}', post.extraction -> 'leaderUsernames')) = 'array'
         AND EXISTS (
           SELECT 1
-          FROM jsonb_array_elements_text(post.extraction -> 'leaderUsernames') AS username(value)
+          FROM jsonb_array_elements_text(COALESCE(post.extraction #> '{trip,leaderUsernames}', post.extraction -> 'leaderUsernames')) AS username(value)
           INNER JOIN organizers person
             ON lower(person.telegram_username) = lower(trim(both '@' from username.value))
             AND person.kind = 'person'
@@ -281,6 +290,12 @@ export class BackfillOrganizerTripAttribution1739900000000 implements MigrationI
       SELECT organizer.id, 'display_name', lower(trim(organizer.display_name)), organizer.created_at
       FROM organizers organizer
       WHERE length(trim(organizer.display_name)) > 0
+        -- The fallback column exists only on a rerun after 174030. A technical
+        -- source candidate must never become a matchable club alias.
+        AND NOT EXISTS (
+          SELECT 1 FROM import_sources src
+          WHERE to_jsonb(src)->>'fallback_organizer_id' = organizer.id::text
+        )
         AND NOT EXISTS (
           SELECT 1 FROM organizer_aliases alias
           WHERE alias.organizer_id = organizer.id
