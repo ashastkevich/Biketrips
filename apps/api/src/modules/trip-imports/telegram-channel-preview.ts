@@ -38,6 +38,7 @@ export async function fetchChannelPosts(
         ? `${previewBaseUrl}/${channel}`
         : `${previewBaseUrl}/${channel}?before=${before}`;
     const response = await fetchImpl(url, {
+      signal: AbortSignal.timeout(15000),
       headers: { "user-agent": "Mozilla/5.0 (BikeTrips import prototype)" },
     });
     if (!response.ok) throw new Error(`Telegram preview ${url} responded with ${response.status}`);

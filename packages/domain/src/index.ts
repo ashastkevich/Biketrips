@@ -713,7 +713,35 @@ export interface ImportedPostAttribution {
   sourceRevisionReceivedAt: string | null;
 }
 
+export interface ImportSourceInput {
+  handle: string;
+  title: string;
+  cityId: string;
+  attributionMode: ImportSourceAttributionMode;
+  defaultOrganizerId: string | null;
+  intervalMinutes: number | null;
+  enabled: boolean;
+}
+
+export interface ImportSourceOptions {
+  clubs: { id: string; name: string; city: string | null; handle: string | null }[];
+  intervalMinutes: number;
+  schedulerEnabled: boolean;
+}
+
+export interface ImportPreviewPost {
+  url: string;
+  excerpt: string;
+  result: string;
+}
+
 export interface ImportSourceSummary {
+  version: string;
+  cityId: string;
+  attributionMode: ImportSourceAttributionMode;
+  defaultOrganizerId: string | null;
+  clubName: string | null;
+  intervalMinutes: number | null;
   id: string;
   handle: string;
   title: string;

@@ -55,6 +55,7 @@ import { AddOrganizerMergeTarget1740100000000 } from "./migrations/1740100000000
 import { AddSensitiveActionTokens1740200000000 } from "./migrations/1740200000000-AddSensitiveActionTokens.js";
 import { AddImportSourceFallbackOrganizer1740300000000 } from "./migrations/1740300000000-AddImportSourceFallbackOrganizer.js";
 import { BackfillImportOrganizerChain1740400000000 } from "./migrations/1740400000000-BackfillImportOrganizerChain.js";
+import { ImportSchedule1740700000000 } from "./migrations/1740700000000-ImportSchedule.js";
 import { ImportOrigins1740600000000 } from "./migrations/1740600000000-ImportOrigins.js";
 import { ReplaceChannelOrganizerWithChain1740500000000 } from "./migrations/1740500000000-ReplaceChannelOrganizerWithChain.js";
 
@@ -119,6 +120,7 @@ export const appDataSource = new DataSource({
     BackfillImportOrganizerChain1740400000000,
     ReplaceChannelOrganizerWithChain1740500000000,
     ImportOrigins1740600000000,
+    ImportSchedule1740700000000,
   ],
   synchronize: false,
 });

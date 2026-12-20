@@ -23,6 +23,7 @@ import type { NotificationsService } from "../notifications/notifications.servic
 import { OrganizerAccessService } from "../organizers/organizer-access.service.js";
 import { ImportedOrganizerResolverService } from "../organizers/imported-organizer-resolver.service.js";
 import { TripsService, type ImportedTripFields } from "../trips/trips.service.js";
+import { ImportSettingsService } from "./import-settings.service.js";
 import { TripImportsService } from "./trip-imports.service.js";
 
 const adminUrlValue = process.env.TEST_DATABASE_ADMIN_URL;
@@ -422,5 +423,23 @@ describeDatabase("Import attribution and takeover PostgreSQL integration", () =>
     expect(result.tripId===a.tripId).toBe(first);
     await expect(service.decideDuplicate(pending.id,review.version,decision,club.userId)).rejects.toThrow();
     expect((await run(copy)).tripId).toBe(result.tripId);
+  });
+
+  it("creates a channel atomically, enforces club eligibility and preserves schedule settings",async()=>{
+    const city=await dataSource.getRepository(CityEntity).findOneByOrFail({slug:"moscow"});
+    const admin=await dataSource.getRepository(UserEntity).save({name:"Source admin",role:"admin"});
+    const service=new ImportSettingsService(dataSource,{fetchPosts: async()=>[{channel:"NewClub"}]} as never);
+    const club=(await service.options()).clubs[0]!;
+    const input={handle:"@NewClub",title:"New Club",cityId:city.id,enabled:false,attributionMode:"own_club" as const,defaultOrganizerId:club.id,intervalMinutes:45};
+    const {id}=await service.save(input,admin.id);
+    const saved=(await imports.listSources()).find(s=>s.id===id)!;
+    expect(saved).toMatchObject({...input,handle:"NewClub",clubName:club.name});
+    await expect(service.save({...input,handle:"newclub"},admin.id)).rejects.toMatchObject({status:409});
+    await expect(service.save({...input,attributionMode:"aggregator"},admin.id,id,saved.version)).rejects.toMatchObject({status:400});
+    const channel=await dataSource.getRepository(ImportSourceEntity).findOneByOrFail({id});
+    await expect(service.save({...input,defaultOrganizerId:channel.organizerId},admin.id,id,saved.version)).rejects.toMatchObject({status:400});
+    await service.save({...input,attributionMode:"aggregator",defaultOrganizerId:null,enabled:true,intervalMinutes:null},admin.id,id,saved.version);
+    await expect(service.save(input,admin.id,id,saved.version)).rejects.toMatchObject({status:409});
+    expect(await dataSource.getRepository(ImportSourceEntity).findOneByOrFail({id})).toMatchObject({enabled:true,defaultOrganizerId:null,intervalMinutes:null});
   });
 });

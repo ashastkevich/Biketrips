@@ -4,7 +4,8 @@ import { notFound, redirect } from "next/navigation";
 import type { ImportedPostStatus } from "@biketrips/domain";
 
 import { AppTopbar } from "../../lib/app-topbar";
-import { getCurrentUser, getImportSources, runImport } from "../../lib/api";
+import { SourceSettings } from "./source-settings";
+import { getCities, getImportOptions, getCurrentUser, getImportSources, runImport } from "../../lib/api";
 import { formatDateTime } from "../../lib/labels";
 import { noIndexMetadata } from "../../lib/site";
 import { Alert, Badge, Button, LinkButton, type BadgeTone } from "../../ui/components";
@@ -49,13 +50,11 @@ interface ImportsPageProps {
 }
 
 export default async function ImportsPage({ searchParams }: ImportsPageProps) {
-  const [user, result, query] = await Promise.all([
-    getCurrentUser(),
-    getImportSources(),
-    searchParams,
-  ]);
+  const [user, result, query] = await Promise.all([getCurrentUser(), getImportSources(), searchParams]);
   if (!user || user.role !== "admin") notFound();
 
+  const [options, cities] = await Promise.all([getImportOptions().catch(() => null), getCities()]);
+  const types = { own_club: "Канал клуба", mixed: "Смешанный канал", aggregator: "Агрегатор" };
   const read = (name: string) => {
     const value = query[name];
     return Array.isArray(value) ? value[0] : value;
@@ -73,51 +72,86 @@ export default async function ImportsPage({ searchParams }: ImportsPageProps) {
             <p>Администрирование</p>
             <h1>Импорт из Telegram</h1>
           </div>
-          <LinkButton href="/admin/registry" tone="secondary" size="small">Реестр поездок и клубов</LinkButton>
+          <LinkButton href="/admin/registry" tone="secondary" size="small">
+            Реестр поездок и клубов
+          </LinkButton>
           <LinkButton href="/admin/moderation" tone="secondary" size="small">
             Очередь модерации
           </LinkButton>
         </header>
 
+        {options && cities.data.length ? (
+          <>
+            {!options.schedulerEnabled && (
+              <Alert tone="warning" title="Автоматический импорт отключён на сервере">
+                Настройки каналов сохранятся. Доступен ручной запуск.
+              </Alert>
+            )}
+            <SourceSettings options={options} cities={cities.data} />
+          </>
+        ) : (
+          <Alert tone="warning" title="Настройки недоступны">
+            Не удалось загрузить список городов или клубов.
+          </Alert>
+        )}
         {created !== undefined ? (
           <Alert title="Импорт завершён" tone="success">
-            Новых поездок: {created}, обновлено: {read("updated")}, отменено: {read("cancelled")},
-            ошибок: {read("errors")}. Новые поездки ждут проверки в очереди модерации.
+            Новых поездок: {created}, обновлено: {read("updated")}, отменено: {read("cancelled")}, ошибок:{" "}
+            {read("errors")}. Новые поездки ждут проверки в очереди модерации.
           </Alert>
         ) : null}
         {alreadyRunning ? (
           <Alert title="Импорт уже выполняется" tone="warning">
-            По этому источнику прямо сейчас идёт другой прогон — дождитесь его окончания.
-            Новые поездки появятся в очереди модерации.
+            Сейчас идёт импорт одного из каналов — дождитесь его окончания. Новые поездки появятся в очереди
+            модерации.
           </Alert>
         ) : null}
-        {error ? <Alert title="Импорт не удался" tone="danger">{error}</Alert> : null}
+        {error ? (
+          <Alert title="Импорт не удался" tone="danger">
+            {error}
+          </Alert>
+        ) : null}
         {result.source === "unavailable" ? (
-          <Alert title="Журнал импорта недоступен" tone="danger">{result.error}</Alert>
+          <Alert title="Журнал импорта недоступен" tone="danger">
+            {result.error}
+          </Alert>
         ) : null}
 
         {result.data.map((source) => (
           <section className={styles.source} key={source.id} aria-labelledby={`source-${source.id}`}>
             <div className={styles.sourceHeader}>
               <div>
+                <Badge tone={source.enabled ? "success" : "neutral"}>
+                  {source.enabled ? "По расписанию" : "Вручную"}
+                </Badge>
                 <h2 id={`source-${source.id}`}>
                   <a href={`https://t.me/${source.handle}`} target="_blank" rel="noopener noreferrer">
-                    @{source.handle}
+                    {source.title} · @{source.handle}
                   </a>
                 </h2>
                 <p>
-                  {source.city} ·{" "}
+                  {types[source.attributionMode]}
+                  {source.clubName ? " · " + source.clubName : ""} · {source.city}
+                  {source.enabled && options
+                    ? " · каждые " + (source.intervalMinutes ?? options.intervalMinutes) + " мин"
+                    : ""}
+                </p>
+                <p>
                   {source.lastRunAt
                     ? `последний запуск ${formatDateTime(source.lastRunAt)}`
                     : "ещё не запускался"}
-                  {source.enabled ? "" : " · выключен"}
                 </p>
               </div>
               <form action={runImportAction}>
                 <input name="sourceId" type="hidden" value={source.id} />
-                <Button type="submit" size="small">Запустить сейчас</Button>
+                <Button type="submit" size="small">
+                  Запустить сейчас
+                </Button>
               </form>
             </div>
+            {options && cities.data.length > 0 && (
+              <SourceSettings source={source} options={options} cities={cities.data} />
+            )}
             {source.lastError ? (
               <Alert title="Последний запуск завершился ошибкой" tone="danger">
                 {source.lastError}
@@ -127,27 +161,28 @@ export default async function ImportsPage({ searchParams }: ImportsPageProps) {
             {source.recentPosts.length === 0 ? (
               <p className={styles.empty}>Посты ещё не обработаны.</p>
             ) : (
-              <ul className={styles.posts}>
-                {source.recentPosts.map((post) => (
-                  <li key={post.id}>
-                    <div className={styles.postMeta}>
-                      <Badge tone={statusLabels[post.status].tone}>
-                        {statusLabels[post.status].label}
-                      </Badge>
-                      <span>{formatDateTime(post.postedAt)}</span>
-                    </div>
-                    <div className={styles.postBody}>
-                      <a href={post.url} target="_blank" rel="noopener noreferrer">
-                        {post.excerpt || `Пост ${post.messageId}`}
-                      </a>
-                      {post.tripSlug ? (
-                        <Link href={`/trips/${post.tripSlug}`}>→ {post.tripTitle}</Link>
-                      ) : null}
-                      {post.skipReason ? <span>{post.skipReason}</span> : null}
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              <details>
+                <summary>Последние публикации · {source.recentPosts.length}</summary>
+                <ul className={styles.posts}>
+                  {source.recentPosts.map((post) => (
+                    <li key={post.id}>
+                      <div className={styles.postMeta}>
+                        <Badge tone={statusLabels[post.status].tone}>{statusLabels[post.status].label}</Badge>
+                        <span>{formatDateTime(post.postedAt)}</span>
+                      </div>
+                      <div className={styles.postBody}>
+                        <a href={post.url} target="_blank" rel="noopener noreferrer">
+                          {post.excerpt || `Пост ${post.messageId}`}
+                        </a>
+                        {post.tripSlug ? (
+                          <Link href={`/trips/${post.tripSlug}`}>→ {post.tripTitle}</Link>
+                        ) : null}
+                        {post.skipReason ? <span>{post.skipReason}</span> : null}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </details>
             )}
           </section>
         ))}

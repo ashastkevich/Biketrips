@@ -146,6 +146,30 @@ function setup(options: { existing?: Partial<ImportedPostEntity>; result?: PostE
 }
 
 describe("TripImportsService", () => {
+it("only schedules sources due by their own interval or the default", async () => {
+  const { service, sourcesRepository } = setup();
+  const lastRunAt = new Date(Date.now() - 31 * 60000);
+  sourcesRepository.find.mockResolvedValue([
+    { ...source, id: "custom", intervalMinutes: 30, lastRunAt },
+    { ...source, id: "default", intervalMinutes: null, lastRunAt },
+    { ...source, id: "slow", intervalMinutes: 180, lastRunAt },
+    { ...source, id: "first", intervalMinutes: null, lastRunAt: null },
+  ]);
+  const run = vi
+    .spyOn(service, "runSource")
+    .mockResolvedValue({ created: 0, updated: 0, unchanged: 0, skipped: 0, cancelled: 0, errors: 0 });
+  await service.runEnabledSources(120 * 60000);
+  expect(run.mock.calls.map(([item]) => item.id)).toEqual(["custom", "first"]);
+  expect(sourcesRepository.find).toHaveBeenCalledWith({ where: { enabled: true } });
+});
+
+  it("rechecks the schedule after locking when an admin has disabled the source", async () => {
+    const { service, sourcesRepository, gateway } = setup();
+    sourcesRepository.findOneOrFail.mockResolvedValueOnce({ ...source, enabled: false });
+    await service.runSource({ ...source, enabled: true }, 60000);
+    expect(gateway.fetchPosts).not.toHaveBeenCalled();
+  });
+
   it("creates a trip under review from a new ride announcement", async () => {
     const { service, saved, tripsService } = setup();
 

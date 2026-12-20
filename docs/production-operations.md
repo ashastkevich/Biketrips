@@ -283,15 +283,19 @@ Important env names:
 
 ## Telegram channel import
 
-The API imports ride announcements from public Telegram channels listed in the
-`import_sources` table (seeded with `@MskVelo`). Every
-`TRIP_IMPORT_INTERVAL_MINUTES` (default 120) it reads the channel through the
-`https://t.me/s/<channel>` web preview, extracts trips from new or edited posts
-with Claude Haiku (`ANTHROPIC_API_KEY`) and puts them into the moderation
-queue. Admins see the log and can start a run at `/admin/imports`.
+Admins manage public Telegram channels at `/admin/imports`. Add a handle or
+public channel URL, select the city and source type, and confirm the club
+for a club-owned channel. This link does not grant club access. Changing the
+source does not reassign existing trips. The availability check reads Telegram
+only. Preview sends up to three recent posts to the configured extraction
+provider without creating trips.
 
-- The scheduler runs only with `TRIP_IMPORT_ENABLED=true` and a non-empty
-  `ANTHROPIC_API_KEY`.
+New channels default to manual runs. Enable scheduled imports per channel
+and leave the interval blank to inherit `TRIP_IMPORT_INTERVAL_MINUTES`
+(default 120). The scheduler checks due sources every minute and requires
+`TRIP_IMPORT_ENABLED=true` plus the selected provider's key
+(`DASHSCOPE_API_KEY` for Qwen or `ANTHROPIC_API_KEY` for Claude).
+
 - Network: the Anthropic API does not serve requests from Russian IP
   addresses, so `160.79.104.0/23` is routed through `wg0` and allowed on the
   gateway. `t.me` and the cover image CDN `cdn*.telesco.pe` are in
@@ -299,11 +303,6 @@ queue. Admins see the log and can start a run at `/admin/imports`.
   `curl -4 -sS -o /dev/null -w "%{http_code}\n" https://api.anthropic.com/v1/models`
   must return `401` (reachable, no key); `403` means the request left from the
   Russian IP.
-- Imported trips are organized by a channel organizer (`organizers.kind =
-  'channel'`) owned by the system user "Импорт BikeTrips", which has no email or
-  Telegram and cannot sign in. Sign-up on the site is disabled for them; the
-  trip page links to the organizer's chat or the post.
-
 Production Telegram login uses bot long polling through WireGuard because
 Telegram webhook delivery to the Russian production server is blocked by
 network policy.

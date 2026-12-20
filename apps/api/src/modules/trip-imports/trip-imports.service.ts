@@ -70,11 +70,12 @@ export class TripImportsService {
     private readonly dataSource: DataSource,
   ) {}
 
-  async runEnabledSources(): Promise<ImportRunResult> {
+  async runEnabledSources(defaultIntervalMs: number): Promise<ImportRunResult> {
     const sources = await this.sourcesRepository.find({ where: { enabled: true } });
     const total = emptyResult();
     for (const source of sources) {
-      const result = await this.runSource(source);
+      if (!isDue(source, defaultIntervalMs)) continue;
+      const result = await this.runSource(source, defaultIntervalMs);
       for (const key of Object.keys(total) as PostOutcome[]) total[key] += result[key];
     }
     return total;
@@ -86,7 +87,7 @@ export class TripImportsService {
     return this.runSource(source);
   }
 
-  async runSource(source: ImportSourceEntity): Promise<ImportRunResult> {
+  async runSource(source: ImportSourceEntity, scheduledIntervalMs?: number): Promise<ImportRunResult> {
     // Two runs of the same source race and create duplicate trips: both read the
     // post record before either saves it. A Postgres advisory lock covers every
     // entry point (scheduler, admin button, a second API process), unlike an
@@ -106,6 +107,10 @@ export class TripImportsService {
         return { ...emptyResult(), alreadyRunning: true };
       }
 
+      // A scheduled list may be stale after processing another channel.
+      const current = await this.sourcesRepository.findOneOrFail({ where: { id: source.id } });
+      Object.assign(source, current);
+      if (scheduledIntervalMs !== undefined && !isDue(source, scheduledIntervalMs)) return emptyResult();
       const result = emptyResult();
       try {
         const posts = await this.gateway.fetchPosts(source.handle, postsPerRun);
@@ -138,7 +143,7 @@ export class TripImportsService {
 
   async listSources(): Promise<ImportSourceSummary[]> {
     const sources = await this.sourcesRepository.find({
-      relations: { city: true },
+      relations: { city: true, defaultOrganizer: true },
       order: { handle: "ASC" },
     });
     return Promise.all(
@@ -153,6 +158,12 @@ export class TripImportsService {
           id: source.id,
           handle: source.handle,
           title: source.title,
+          version: source.updatedAt.toISOString(),
+          attributionMode: source.attributionMode,
+          defaultOrganizerId: source.defaultOrganizerId,
+          clubName: source.defaultOrganizer?.displayName ?? null,
+          cityId: source.cityId,
+          intervalMinutes: source.intervalMinutes,
           city: source.city.name,
           enabled: source.enabled,
           lastRunAt: source.lastRunAt?.toISOString() ?? null,
@@ -820,6 +831,11 @@ export class TripImportsService {
     if (outcome) return outcome;
     return state.status === "error" ? "errors" : state.status === "skipped" ? "skipped" : "updated";
   }
+}
+
+function isDue(source: ImportSourceEntity, defaultIntervalMs: number) {
+  const interval = source.intervalMinutes ? source.intervalMinutes * 60_000 : defaultIntervalMs;
+  return source.enabled && (!source.lastRunAt || Date.now() - source.lastRunAt.getTime() >= interval);
 }
 
 function emptyResult(): ImportRunResult {

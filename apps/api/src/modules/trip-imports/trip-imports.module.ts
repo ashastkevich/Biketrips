@@ -13,6 +13,7 @@ import {
   TripImportsController,
   TripSourceRevisionController,
 } from "./trip-imports.controller.js";
+import { ImportSettingsService } from "./import-settings.service.js";
 import { TripImportsScheduler } from "./trip-imports.scheduler.js";
 import { TripImportsService } from "./trip-imports.service.js";
 
@@ -28,6 +29,7 @@ import { TripImportsService } from "./trip-imports.service.js";
   providers: [
     TripImportsService,
     TripImportsScheduler,
+    ImportSettingsService,
     { provide: TripImportGateway, useClass: TelegramClaudeImportGateway },
   ],
 })

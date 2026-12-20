@@ -18,6 +18,7 @@ import type {
   ManualAttributionInput,
   ImportRunResult,
   ImportSourceSummary,
+  ImportSourceInput,
   LeadingTrip,
   OrganizerClaimRequest,
   OrganizerClaimVerification,
@@ -576,4 +577,16 @@ export async function listDuplicateReviews() {
 
 export async function decideDuplicate(id: string, version: string, decision: string) {
   await (await createClient({ requireUserSession: true })).decideDuplicate(id, version, decision);
+}
+
+export async function getImportOptions() {
+  return (await createClient({requireUserSession:true})).importOptions();
+}
+
+export async function previewImport(handle:string, extract:boolean) {
+  return (await createClient({requireUserSession:true})).previewImport(handle,extract);
+}
+
+export async function saveImportSource(input:ImportSourceInput,id?:string,version?:string) {
+  return (await createClient({requireUserSession:true})).saveImportSource(input,id,version);
 }

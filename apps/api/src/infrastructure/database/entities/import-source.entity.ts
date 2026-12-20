@@ -70,6 +70,9 @@ export class ImportSourceEntity {
   @Column({ type: "boolean", default: true })
   enabled!: boolean;
 
+  @Column({ name: "interval_minutes", type: "integer", nullable: true })
+  intervalMinutes!: number | null;
+
   @Column({ name: "last_run_at", type: "timestamptz", nullable: true })
   lastRunAt!: Date | null;
 

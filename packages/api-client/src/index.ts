@@ -17,6 +17,9 @@ import type {
   DuplicateReview,
   RegistryReview,
   ImportSourceSummary,
+  ImportSourceInput,
+  ImportSourceOptions,
+  ImportPreviewPost,
   InvitationPreview,
   LeadingTrip,
   ManualAttributionInput,
@@ -181,6 +184,20 @@ export class BikeTripsApiClient {
 
   async decideDuplicate(id: string, version: string, decision: string) {
     return this.post(`/admin/imported-posts/${encodeURIComponent(id)}/duplicate`, { version, decision }, true);
+  }
+
+  async importOptions(): Promise<ImportSourceOptions> {
+    return this.get("/admin/imports/options", true);
+  }
+
+  async previewImport(handle: string, extract: boolean): Promise<ImportPreviewPost[]> {
+    return this.post("/admin/imports/preview", { handle, extract }, true);
+  }
+
+  async saveImportSource(input: ImportSourceInput, id?: string, version?: string): Promise<{id:string}> {
+    return id
+      ? this.post(`/admin/imports/${encodeURIComponent(id)}/settings`, { ...input, version }, true)
+      : this.post("/admin/imports", input, true);
   }
 
   async listImportSources(): Promise<ImportSourceSummary[]> {
