@@ -109,6 +109,20 @@ describe("ImportedOrganizerResolver golden import cases", () => {
     expect(result.organizerId).toBe(created()[0]!.id);
   });
 
+  it("requires confirmation for an organizer named by an aggregator", async () => {
+    const { service } = setup();
+    const result = await service.resolve({ ...source, attributionMode: "aggregator" }, { ...empty, organizations: [club] });
+    expect(result.status).toBe("needs_review");
+    expect(result.reasons).toContain("aggregator_organizer_requires_review");
+  });
+
+  it("never promotes a leader from an aggregator to organizer", async () => {
+    const { service } = setup();
+    const result = await service.resolve({ ...source, attributionMode: "aggregator" }, { ...empty, people: [leader] });
+    expect(result.status).toBe("needs_review");
+    expect(result.organizerId).not.toBe(result.leaders[0]!.personOrganizerId);
+  });
+
   it("IMP-005 makes the named leader the organizer when the post names nobody else", async () => {
     const { service } = setup();
     const result = await service.resolve(source, { ...empty, people: [leader, {

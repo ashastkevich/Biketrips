@@ -57,6 +57,7 @@ const tripDetailRelations: FindOptionsRelations<TripEntity> = {
   updates: true,
   routeFiles: true,
   importedPosts: true,
+  importSource: true,
 };
 const tripDetailRelationOrder: FindOptionsOrder<TripEntity> = {
   participants: { createdAt: "ASC" },
@@ -861,6 +862,7 @@ export class TripsService {
   async createImported(
     fields: ImportedTripFields,
     target: ImportedTripTarget,
+    transactionManager?: EntityManager,
   ): Promise<TripEntity> {
     this.validateStartAtInFuture(fields.startAt.toISOString());
     this.validateSurfaceComposition(fields.asphaltPercent, fields.unpavedPercent);
@@ -882,6 +884,11 @@ export class TripsService {
       submittedForReviewAt: new Date(),
       publicSlug: await this.createUniqueSlug(fields.title),
     });
+    if (transactionManager) {
+      const saved = await transactionManager.save(TripEntity, trip);
+      await this.insertImportedLeaders(transactionManager, saved.id, target.leaders ?? []);
+      return saved;
+    }
     const savedTrip = this.dataSource
       ? await this.dataSource.transaction(async (manager) => {
           const saved = await manager.save(TripEntity, trip);
@@ -892,7 +899,7 @@ export class TripsService {
     return this.getBySlugOrId(savedTrip.id);
   }
 
-  private async insertImportedLeaders(
+  async insertImportedLeaders(
     manager: EntityManager,
     tripId: string,
     leaders: NonNullable<ImportedTripTarget["leaders"]>,
@@ -1023,7 +1030,7 @@ export class TripsService {
     // The organizer chain (PRD 13.5) always fills an organizer, so a filled field proves nothing.
     // Only a confirmed attribution, or an admin's explicit review, hands the trip to a club.
     const attributionConfirmed = (trip.importedPosts ?? []).some(
-      (post) => post.attributionStatus === "resolved" && post.organizerResolution?.organizerId === trip.organizerId,
+      (post) => !post.secondary && post.attributionStatus === "resolved" && post.organizerResolution?.organizerId === trip.organizerId,
     );
     if (!attributionConfirmed) {
       throw new BadRequestException("Confirm the trip attribution before takeover");
@@ -1112,7 +1119,7 @@ export class TripsService {
     await this.replaceCoverImage(id, coverImage);
   }
 
-  private mapImportedFields(fields: ImportedTripFields): Partial<TripEntity> {
+  mapImportedFields(fields: ImportedTripFields): Partial<TripEntity> {
     return {
       title: fields.title,
       description: fields.description,

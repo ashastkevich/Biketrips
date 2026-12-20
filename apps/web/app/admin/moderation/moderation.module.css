@@ -290,3 +290,15 @@
   .saveRow > button { flex: 1 1 auto; }
   .field select { font-size: 16px; }
 }
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.choices > button {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: 46px;
+}

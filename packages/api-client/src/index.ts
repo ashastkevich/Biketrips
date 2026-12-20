@@ -14,6 +14,7 @@ import type {
   ImportedPostAttribution,
   ImportRunResult,
   ImportRegistry,
+  DuplicateReview,
   RegistryReview,
   ImportSourceSummary,
   InvitationPreview,
@@ -172,6 +173,14 @@ export class BikeTripsApiClient {
 
   async listTripsForModeration(): Promise<TripDetail[]> {
     return this.get<TripDetail[]>("/admin/trips/moderation", true);
+  }
+
+  async listDuplicates() {
+    return this.get<DuplicateReview[]>("/admin/imported-posts/duplicates", true);
+  }
+
+  async decideDuplicate(id: string, version: string, decision: string) {
+    return this.post(`/admin/imported-posts/${encodeURIComponent(id)}/duplicate`, { version, decision }, true);
   }
 
   async listImportSources(): Promise<ImportSourceSummary[]> {

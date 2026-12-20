@@ -66,11 +66,11 @@ export class AdminController {
                 AND lower(person.telegram_username)=lower(ltrim(trim(legacy.handle),'@'))
             )
           ) THEN '["legacy_unmatched_leader"]'::jsonb ELSE '[]'::jsonb END AS reasons,
-        EXISTS(SELECT 1 FROM imported_posts u WHERE u.trip_id=t.id AND u.source_revision IS NOT NULL) AS pending,
+        EXISTS(SELECT 1 FROM imported_posts u WHERE u.trip_id=t.id AND NOT u.secondary AND u.source_revision IS NOT NULL) AS pending,
         ARRAY(SELECT person.display_name FROM trip_leaders l JOIN organizers person ON person.id=l.person_organizer_id
           WHERE l.trip_id=t.id AND l.status='active' AND l.is_public ORDER BY l.is_primary DESC, person.display_name) AS leaders
       FROM trips t LEFT JOIN organizers o ON o.id=t.organizer_id
-      LEFT JOIN LATERAL (SELECT * FROM imported_posts i WHERE i.trip_id=t.id
+      LEFT JOIN LATERAL (SELECT * FROM imported_posts i WHERE i.trip_id=t.id AND NOT i.secondary
         ORDER BY (i.extraction IS NOT NULL) DESC, (i.source_id=t.import_source_id) DESC, i.posted_at DESC, i.id DESC LIMIT 1) p ON true
       WHERE t.source='telegram_import' ORDER BY pending DESC, t.start_at DESC, t.id`);
     const profiles = await this.dataSource.query(`
@@ -92,7 +92,7 @@ export class AdminController {
   async registryReview(@Param("id", ParseUUIDPipe) id: string): Promise<RegistryReview> {
     const trip = await this.tripsService.getBySlugOrId(id);
     if (trip.source !== "telegram_import") throw new NotFoundException();
-    const post = pickEditorPost(trip) ?? trip.importedPosts?.[0];
+    const post = pickEditorPost(trip) ?? trip.importedPosts?.find(post => !post.secondary);
     const reasons = post?.organizerResolution?.reasons;
     return {
       trip: serializeTripDetail(trip, {
@@ -124,7 +124,7 @@ export class AdminController {
   private async buildAttributionEditor(trip: TripEntity, allowEmpty = false) {
     if (trip.source === "native") return null;
     if (trip.managementMode === "organizer") return null;
-    const post = pickEditorPost(trip) ?? (allowEmpty ? trip.importedPosts?.[0] : null);
+    const post = pickEditorPost(trip) ?? (allowEmpty ? trip.importedPosts?.find(post => !post.secondary) : null);
     if (!post) return null;
     const attribution = readPostAttribution(post) ?? (allowEmpty
       ? { organizations: [], people: [], contacts: [], sourceUsage: "unknown" as const } : null);
@@ -148,7 +148,7 @@ export class AdminController {
     const known = new Set(options.map((option) => option.organizerId).filter(Boolean));
     const extra: AttributionOption[] = [];
     const add = (profile: { id: string; displayName: string; kind: string } | null | undefined) => {
-      if (!profile || known.has(profile.id) || profile.kind === "channel") return;
+      if (!profile || profile.id === trip.importSource?.fallbackOrganizerId || known.has(profile.id) || profile.kind === "channel") return;
       known.add(profile.id);
       extra.push({
         ref: `profile:${profile.id}`,

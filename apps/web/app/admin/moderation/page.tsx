@@ -18,6 +18,7 @@ import { getTripEditHref } from "../../lib/trip-links";
 import { Alert, Button, LinkButton } from "../../ui/components";
 import { FormattedText } from "../../ui/formatted-text";
 import { attributionAction } from "./attribution-editor";
+import { DuplicateQueue } from "./duplicate-queue";
 import { ModerationFields } from "./moderation-fields";
 import styles from "./moderation.module.css";
 
@@ -88,6 +89,12 @@ function ImportSource({ trip }: { trip: TripDetail }) {
       ) : (
         "Канал не определён"
       )}
+      {trip.secondaryPostUrls?.length ? (
+        <details>
+          <summary>Дополнительные публикации · {trip.secondaryPostUrls.length}</summary>
+          {trip.secondaryPostUrls.map(url => <p key={url}><a href={url} target="_blank" rel="noreferrer">{url}</a></p>)}
+        </details>
+      ) : null}
       {source.postUrl ? (
         <>
           {" · "}
@@ -152,6 +159,8 @@ export default async function ModerationPage({ searchParams }: ModerationPagePro
           </div>
         </header>
 
+        {query.compared && <Alert tone="success" title="Решение сохранено">Список поездок обновлён.</Alert>}
+        <DuplicateQueue />
         {query.saved === "1" ? (
           <Alert title="Решение сохранено" tone="success">
             Организатор получит уведомление.

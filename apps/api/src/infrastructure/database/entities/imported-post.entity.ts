@@ -29,6 +29,18 @@ export class ImportedPostEntity {
   @Column({ name: "source_id", type: "uuid" })
   sourceId!: string;
 
+  @Column({ name: "forwarded_from", type: "jsonb", nullable: true })
+  forwardedFrom!: { name: string; url: string | null } | null;
+
+  @Column({ type: "boolean", default: false })
+  secondary!: boolean;
+
+  @Column({ name: "candidate_trip_id", type: "uuid", nullable: true })
+  candidateTripId!: string | null;
+
+  @Column({ name: "match_info", type: "jsonb", nullable: true })
+  matchInfo!: { reasons: string[]; decision?: string; actor?: string; target?: string; fields?: Record<string, unknown> } | null;
+
   @Column({ name: "message_id", type: "integer" })
   messageId!: number;
 

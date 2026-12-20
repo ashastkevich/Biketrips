@@ -9,7 +9,7 @@ import { adaptPostExtraction, type ExtractedAttribution } from "./trip-post-extr
  * A trip whose posts span several sources has no single truth to edit, so it gets no editor.
  */
 export function pickEditorPost(trip: TripEntity): ImportedPostEntity | null {
-  const posts = (trip.importedPosts ?? []).filter((post) => post.extraction);
+  const posts = (trip.importedPosts ?? []).filter((post) => !post.secondary && post.extraction);
   if (posts.length === 0) return null;
   const own = trip.importSourceId
     ? posts.filter((post) => post.sourceId === trip.importSourceId)

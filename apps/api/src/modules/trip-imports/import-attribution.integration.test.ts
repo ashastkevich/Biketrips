@@ -147,6 +147,14 @@ describeDatabase("Import attribution and takeover PostgreSQL integration", () =>
       text: fields.description, textHash: "hash", kind: "single_trip", status: "imported",
       tripId: created.id, attributionStatus: "unknown",
     });
+    const secondary = await dataSource.getRepository(ImportedPostEntity).save({
+      sourceId: source.id, messageId: 99, url: "https://t.me/source/99", postedAt: new Date(),
+      text: fields.description, textHash: "secondary", kind: "single_trip", status: "imported",
+      tripId: created.id, attributionStatus: "resolved", secondary: true,
+      organizerResolution: { organizerId: channelCandidate.id },
+    });
+    await expect(imports.reviewAttribution(secondary.id, club.id, owner.id)).rejects.toMatchObject({ status: 409 });
+    await expect(imports.applyManualAttribution(secondary.id, {leaderRefs:[]}, owner.id)).rejects.toMatchObject({status:409});
     // IMP-027: a filled organizer proves nothing, takeover waits for a confirmed attribution.
     // The owner even manages the fallback club, so only the attribution gate can stop them.
     await dataSource.getRepository(OrganizerMembershipEntity).save({
@@ -364,4 +372,55 @@ describeDatabase("Import attribution and takeover PostgreSQL integration", () =>
       .toEqual(expect.arrayContaining(["Анна", "Guest leader"]));
     expect(kept.find((leader) => leader.isPrimary)?.personOrganizer.displayName).toBe("Guest leader");
   }, 60_000);
+  it.each([true,false])("links reposts, protects the original and reviews conflicts, repost first %s", async first => {
+    const city = await dataSource.getRepository(CityEntity).findOneByOrFail({ slug: "moscow" });
+    const club = await dataSource.getRepository(OrganizerEntity).findOneByOrFail({ kind:"club" });
+    const sources = dataSource.getRepository(ImportSourceEntity);
+    const posts = dataSource.getRepository(ImportedPostEntity);
+    const make = (handle:string, attributionMode:"aggregator"|"own_club") => sources.save({
+      handle, attributionMode, title:handle, organizerId:club.id, cityId:city.id, enabled:true,
+    });
+    const original = await make("club"+first, "own_club");
+    const copy = await make("copy"+first, "aggregator");
+    let messageId = 1;
+    let text = "Ride to park";
+    const gateway = {
+      fetchPosts: async (handle:string) => [{
+        channel:handle, messageId, text, postedAt:new Date().toISOString(), url:`https://t.me/${handle}/${messageId}`,
+        forwardedFrom:handle === copy.handle && messageId === 1 ? {name:original.title,url:`https://t.me/${original.handle}/1`} : null,
+      }],
+      extract: async () => ({extraction:{kind:text==="cancel"?"cancellation":"single_trip",trip:{
+        title:"Park",startDate:first?"2099-06-11":"2099-06-12",startTime:"10:00",startLocationName:"Station",
+        distanceKm:messageId===1?45:50, paceMinKmh:null,paceMaxKmh:null, startLat:null,startLng:null,
+        asphaltPercent:null,unpavedPercent:null, attribution:{organizations:[],people:[],contacts:[]},
+      }}}),
+    };
+    const service = new TripImportsService(sources,posts,trips,gateway as never,
+      {enqueueImportSummary:async()=>undefined} as never,
+      {resolve:async()=>({status:"resolved",organizerId:club.id,leaders:[],reasons:[],candidates:[]})} as never,dataSource);
+    const run = async (s:ImportSourceEntity) => {
+      await service.runSource(s);
+      expect(s.lastError).toBeNull();
+      return posts.findOneByOrFail({sourceId:s.id,messageId});
+    };
+    const a=await run(first?copy:original);
+    const b=await run(first?original:copy);
+    expect(a.tripId).toBeTruthy();
+    expect(b.tripId).toBe(a.tripId);
+    expect((await trips.getBySlugOrId(a.tripId!)).importSourceId).toBe(original.id);
+    text="cancel";
+    expect((await run(copy)).secondary).toBe(true);
+    expect((await trips.getBySlugOrId(a.tripId!)).status).toBe("pending_review");
+    messageId=2;
+    text="Another ride";
+    const pending=await run(copy);
+    expect(pending.candidateTripId).toBe(a.tripId);
+    expect(pending.tripId).toBeNull();
+    const [review]=await service.listDuplicates();
+    const decision=first?"copy":"separate";
+    const result=await service.decideDuplicate(pending.id,review.version,decision,club.userId);
+    expect(result.tripId===a.tripId).toBe(first);
+    await expect(service.decideDuplicate(pending.id,review.version,decision,club.userId)).rejects.toThrow();
+    expect((await run(copy)).tripId).toBe(result.tripId);
+  });
 });

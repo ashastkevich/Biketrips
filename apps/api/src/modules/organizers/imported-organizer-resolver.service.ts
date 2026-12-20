@@ -117,8 +117,13 @@ export class ImportedOrganizerResolverService {
       });
       organizerId = filled.organizerId;
       if (filled.confirmed) status = "resolved";
+      else if (source.attributionMode === "aggregator") status = "needs_review";
     }
 
+    if (status === "resolved" && source.attributionMode === "aggregator") {
+      status = "needs_review";
+      reasons.push("aggregator_organizer_requires_review");
+    }
     if (status === "needs_review") {
       console.info(JSON.stringify({ level: "info", event: "import.attribution_needs_review", sourceId: source.id, reasons, algorithmVersion: organizerResolutionAlgorithmVersion }));
     }
@@ -148,11 +153,12 @@ export class ImportedOrganizerResolverService {
   ): Promise<{ organizerId: string; confirmed: boolean }> {
     if (!context.hasExplicitAttribution) {
       const leader = leaders.find((item) => item.isPrimary) ?? leaders[0];
-      if (leader) {
+      if (leader && source.attributionMode !== "aggregator") {
         reasons.push("organizer_from_post_leader");
         return { organizerId: leader.personOrganizerId, confirmed: true };
       }
     }
+    if (leaders.length && source.attributionMode === "aggregator") reasons.push("leader_requires_review");
     reasons.push(context.hasExplicitAttribution
       ? "ambiguous_attribution_channel_fallback"
       : "no_explicit_organizer_channel_fallback");

@@ -15,6 +15,8 @@ export const metadata = { title: "Реестр поездок и клубов", 
 const base = "/admin/registry";
 const reasons: Record<string, string> = {
   legacy_unmatched_leader: "Проверить имена ведущих из старого анонса",
+  aggregator_organizer_requires_review: "Организатор указан агрегатором",
+  leader_requires_review: "Указан только ведущий",
   legacy_explicit_attribution: "Организатор из старого анонса",
   legacy_organizer_missing: "В старом анонсе нет организатора",
   legacy_attribution_requires_review: "Проверить старое назначение",

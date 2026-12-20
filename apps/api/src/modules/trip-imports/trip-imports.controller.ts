@@ -58,6 +58,17 @@ export class TripImportsController {
 export class ImportedPostAttributionController {
   constructor(@Inject(TripImportsService) private readonly tripImportsService: TripImportsService) {}
 
+  @Get("duplicates")
+  duplicates() {
+    return this.tripImportsService.listDuplicates();
+  }
+
+  @Post(":id/duplicate")
+  decide(@Param("id", ParseUUIDPipe) id: string, @Body() body: { version: string; decision: string },
+    @Req() request: { user: { id: string } }) {
+    return this.tripImportsService.decideDuplicate(id, body.version, body.decision, request.user.id);
+  }
+
   @Post(":id/attribution")
   reviewAttribution(
     @Param("id", ParseUUIDPipe) id: string,

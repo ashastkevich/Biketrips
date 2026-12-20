@@ -132,7 +132,7 @@ function setup(options: { existing?: Partial<ImportedPostEntity>; result?: PostE
     query: vi.fn().mockResolvedValue([{ locked: options.lockHeld ?? true }]),
     release: vi.fn().mockResolvedValue(undefined),
   };
-  const dataSource = { createQueryRunner: vi.fn().mockReturnValue(lockRunner) };
+  const dataSource = { query: vi.fn().mockResolvedValue([]), createQueryRunner: vi.fn().mockReturnValue(lockRunner) };
   const service = new TripImportsService(
     sourcesRepository as unknown as Repository<ImportSourceEntity>,
     postsRepository as unknown as Repository<ImportedPostEntity>,

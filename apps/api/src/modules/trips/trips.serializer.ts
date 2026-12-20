@@ -55,7 +55,7 @@ export function serializeTripSummary(
     title: trip.title,
     cityId: trip.cityId,
     city: trip.city.name,
-    organizerId: trip.organizerId,
+    organizerId: trip.organizer?.kind === "channel" || trip.importSource?.fallbackOrganizerId === trip.organizerId ? null : trip.organizerId,
     startDateTime: trip.startAt.toISOString(),
     startLocationName: trip.startLocationName,
     distanceKm: trip.distanceKm === null ? null : Number(trip.distanceKm),
@@ -146,10 +146,11 @@ export function serializeTripDetail(
     },
     managementMode: trip.managementMode ?? (trip.source === "native" ? "organizer" : "platform"),
     sourceSyncMode: trip.sourceSyncMode ?? "automatic",
-    hasSourceRevision: Boolean(trip.importedPosts?.some((post) => post.sourceRevision)),
+    hasSourceRevision: Boolean(trip.importedPosts?.some((post) => !post.secondary && post.sourceRevision)),
     ...(options.attributionEditor ? { attributionEditor: options.attributionEditor } : {}),
     ...(options.includeImportSource
       ? {
+          secondaryPostUrls: trip.importedPosts?.filter(post => post.secondary).map(post => post.url),
           importSource: trip.importSource
             ? {
                 handle: trip.importSource.handle,
@@ -170,9 +171,9 @@ export function serializeTripDetail(
     routeGpxFileName: routeGpxFile ? normalizeRouteFileName(routeGpxFile.originalName) : null,
     routeGpxDownloadUrl: routeGpxFile ? `/trips/${trip.id}/route-file` : null,
     registrationMode: trip.registrationMode,
-    organizer: trip.organizer ? serializeTripOrganizer(trip.organizer) : null,
+    organizer: trip.organizer && trip.organizer.kind !== "channel" && trip.importSource?.fallbackOrganizerId !== trip.organizer.id ? serializeTripOrganizer(trip.organizer) : null,
     leaders: serializePublicTripLeaders(trip),
-    importedOrganizer: trip.importedOrganizer
+    importedOrganizer: trip.importedOrganizer && trip.importedOrganizer.kind !== "channel" && trip.importSource?.fallbackOrganizerId !== trip.importedOrganizer.id
       ? serializeTripOrganizer(trip.importedOrganizer, options.includeOrganizerTelegram)
       : null,
     participants:

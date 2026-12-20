@@ -134,6 +134,14 @@ async function seed() {
     `INSERT INTO trip_leaders (trip_id, person_organizer_id, status, is_primary, is_public, can_manage, source, accepted_at)
      VALUES ('00000000-0000-4000-8000-000000000502', '00000000-0000-4000-8000-000000000202', 'active', true, true, false, 'telegram_import', NOW())`,
   );
+  await client.query(
+    `INSERT INTO imported_posts (source_id, message_id, url, posted_at, text, text_hash, status,
+       candidate_trip_id, match_info, organizer_resolution)
+     SELECT id, 990, 'https://t.me/MskVelo/990', NOW(), 'E2E copy', 'copy', 'skipped',
+       '00000000-0000-4000-8000-000000000502',
+       '{"reasons":["Время","Место старта","Название"],"fields":{"title":"E2E repost","startAt":"2099-09-20T07:00:00Z","startLocationName":"Старт E2E"}}',
+       '{}' FROM import_sources WHERE lower(handle)='mskvelo'`,
+  );
   await client.end();
   console.log(`Seeded ${users.length} E2E accounts`);
 }

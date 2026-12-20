@@ -600,6 +600,7 @@ export interface TripDetail extends TripSummary {
   sourceSyncMode: SourceSyncMode;
   hasSourceRevision: boolean;
   /** Present only in the admin moderation queue. */
+  secondaryPostUrls?: string[];
   importSource?: TripImportSource | null;
   /** Present only in the admin moderation queue, for imported trips with a parsed post. */
   attributionEditor?: TripAttributionEditor | null;
@@ -732,4 +733,25 @@ export interface ImportRunResult {
   errors: number;
   /** The run was skipped because another run of the same source is in progress. */
   alreadyRunning?: boolean;
+}
+
+export interface DuplicateReview {
+  id: string;
+  version: string;
+  reasons: string[];
+  canPromote: boolean;
+  title: string;
+  startAt: string;
+  location: string;
+  url: string;
+  organizer: string | null;
+  distance: string | null;
+  incomingDistance: string | null;
+  leaders: string[];
+  incomingLeaders: string[];
+  incomingTitle: string;
+  incomingStart: string;
+  incomingLocation: string;
+  incomingUrl: string;
+  incomingOrganizer: string | null;
 }

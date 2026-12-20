@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import type { ImportRunResult, ImportSourceSummary, ManualAttributionInput, SourceRevisionPreview, OrganizerResolution } from "@biketrips/domain";
-import { DataSource, In, Repository } from "typeorm";
+import { matchRide, type ExistingRide } from "./duplicate-match.js";
+import { DataSource, In, Repository, type EntityManager } from "typeorm";
 
 import { ImportSourceEntity } from "../../infrastructure/database/entities/import-source.entity.js";
 import { ImportedPostEntity } from "../../infrastructure/database/entities/imported-post.entity.js";
@@ -92,7 +93,8 @@ export class TripImportsService {
     // in-memory flag. The lock lives on this query runner's connection.
     const lockRunner = this.dataSource.createQueryRunner();
     await lockRunner.connect();
-    const lockKey = `trip-import:${source.id}`;
+    // All channels share a ride identity space. Serialize scheduled and manual imports.
+    const lockKey = "trip-import:all-sources";
     let locked = false;
     try {
       [{ locked }] = (await lockRunner.query(
@@ -191,15 +193,24 @@ export class TripImportsService {
 
     // Unchanged posts cost nothing: the model only sees new and edited posts.
     if (record.id && record.textHash === textHash && record.status !== "error") {
+      if (post.forwardedFrom && !record.forwardedFrom) {
+        await this.postsRepository.update(record.id, { forwardedFrom: post.forwardedFrom });
+      }
       return "unchanged";
     }
 
+    record.forwardedFrom = post.forwardedFrom;
+    record.candidateTripId = null;
     Object.assign(record, {
       url: post.url,
       postedAt: new Date(post.postedAt),
       text: post.text,
       coverUrl: post.coverUrl,
     });
+
+    if (record.secondary && record.tripId) {
+      return this.finish(record, textHash, { status: "imported", skipReason: "Репост изменился · сверьте с первоисточником" }, "updated");
+    }
 
     // A new edit supersedes any earlier proposal, even when extraction fails.
     if (record.tripId) {
@@ -259,7 +270,7 @@ export class TripImportsService {
 
     let resolution: OrganizerResolution;
     try {
-      resolution = await this.organizerResolver.resolve(source, extraction.trip.attribution);
+      resolution = await this.organizerResolver.resolve(source, post.forwardedFrom ? { ...extraction.trip.attribution, sourceUsage: "repost" } : extraction.trip.attribution);
       record.organizerResolution = resolution as unknown as Record<string, unknown>;
       record.attributionStatus = resolution.status;
       record.attributionReviewedAt = null;
@@ -279,6 +290,9 @@ export class TripImportsService {
       record.tripId = existingTrip.id;
       return this.finish(record, textHash, { status: "imported", skipReason: null }, "unchanged");
     }
+
+    const matched = await this.matchAnnouncement(source, record, fields, textHash);
+    if (matched) return matched;
 
     let trip;
     try {
@@ -341,7 +355,7 @@ export class TripImportsService {
     const source = await this.sourcesRepository.findOneOrFail({ where: { id: record.sourceId } });
     let resolution: OrganizerResolution;
     try {
-      resolution = await this.organizerResolver.resolve(source, extraction.trip!.attribution);
+      resolution = await this.organizerResolver.resolve(source, post.forwardedFrom ? { ...extraction.trip!.attribution, sourceUsage: "repost" } : extraction.trip!.attribution);
     } catch (error) {
       return this.finish(record, record.textHash ?? "", {
         status: "error", skipReason: `Организатор не разрешён: ${describeError(error)}`,
@@ -395,6 +409,7 @@ export class TripImportsService {
         .where("post.id = :id", { id })
         .setLock("pessimistic_write", undefined, ["post", "trip"])
         .getOne();
+      if (post?.secondary) throw new ConflictException("Выберите основной пост");
       if (!post?.tripId || !post.trip) throw new NotFoundException("Imported trip post not found");
       if (post.trip.managementMode !== "platform") throw new ConflictException("Поездка уже передана организатору");
       if (organizerId) {
@@ -409,6 +424,8 @@ export class TripImportsService {
         post.trip.importedOrganizerId = organizerId;
         await manager.save(TripEntity, post.trip);
       }
+      post.trip.sourceSyncMode = "compare";
+      await manager.save(TripEntity, post.trip);
       // "Leave unconfirmed" keeps the organizer the chain picked (PRD 13.5): the doubt is
       // recorded as a status, never as an empty organizer.
       post.attributionStatus = organizerId ? "resolved" : "unknown";
@@ -452,6 +469,7 @@ export class TripImportsService {
         .innerJoinAndSelect("post.trip", "trip")
         .where("post.id = :postId", { postId })
         .setLock("pessimistic_write", undefined, ["post", "trip"]).getOne();
+      if (post?.secondary) throw new ConflictException("Выберите основной пост");
       if (!post?.trip) throw new NotFoundException("Анонс не найден");
       const trip = post.trip;
       if (trip.source !== "telegram_import" || trip.managementMode !== "platform") {
@@ -573,7 +591,7 @@ export class TripImportsService {
     await this.tripsService.assertCanReviewSourceRevision(id, actor);
     const post = await this.postsRepository.createQueryBuilder("post")
       .innerJoinAndSelect("post.trip", "trip")
-      .where("post.tripId = :id AND post.sourceRevision IS NOT NULL", { id })
+      .where("post.tripId = :id AND post.secondary = false AND post.sourceRevision IS NOT NULL", { id })
       .orderBy("post.sourceRevisionReceivedAt", "DESC").addOrderBy("post.id", "DESC").getOne();
     if (!post?.trip) throw new NotFoundException("Изменения уже обработаны");
     return this.preview(post, post.trip);
@@ -589,7 +607,7 @@ export class TripImportsService {
       const post = await manager.getRepository(ImportedPostEntity).createQueryBuilder("post")
         .innerJoinAndSelect("post.trip", "trip")
         .leftJoinAndSelect("trip.routeFiles", "routeFiles")
-        .where("post.tripId = :id AND post.sourceRevision IS NOT NULL", { id })
+        .where("post.tripId = :id AND post.secondary = false AND post.sourceRevision IS NOT NULL", { id })
         .orderBy("post.sourceRevisionReceivedAt", "DESC").addOrderBy("post.id", "DESC")
         .setLock("pessimistic_write", undefined, ["post", "trip"])
         .getOne();
@@ -668,6 +686,127 @@ export class TripImportsService {
       // A trip without a cover is still worth reviewing.
       console.warn(`[BikeTrips] Could not import cover for trip ${tripId}`, error);
     }
+  }
+
+  private async matchAnnouncement(source: ImportSourceEntity, post: ImportedPostEntity, fields: ImportedTripFields, textHash: string): Promise<PostOutcome | null> {
+    const rides: ExistingRide[] = await this.dataSource.query(`
+      SELECT t.id, p.url, p.forwarded_from->>'url' AS origin, p.text,
+        t.start_location_name AS location, t.start_at AS start, t.distance_km AS distance, t.title,
+        CASE WHEN p.attribution_status='resolved' OR p.organizer_resolution->'reasons' ? 'aggregator_organizer_requires_review'
+          THEN t.organizer_id END AS club,
+        ARRAY(SELECT person_organizer_id FROM trip_leaders WHERE trip_id=t.id AND status='active') AS leaders,
+        s.attribution_mode AS mode, t.status, p.extraction#>>'{trip,routeUrl}' AS route,
+        (t.management_mode='organizer' OR t.source_sync_mode='compare' OR p.attribution_reviewed_at IS NOT NULL
+          OR p.source_revision IS NOT NULL OR t.pending_revision IS NOT NULL OR p.match_info->>'actor' IS NOT NULL) AS locked
+      FROM trips t JOIN imported_posts p ON p.trip_id=t.id AND NOT p.secondary
+      JOIN import_sources s ON s.id=p.source_id
+      WHERE t.source='telegram_import' AND t.city_id=$1 AND t.status IN ('published','pending_review','cancelled')
+        AND (abs(extract(epoch from (t.start_at - $2::timestamptz))) < 10800
+          OR lower(p.url)=lower($3) OR lower(p.forwarded_from->>'url') IN (lower($4),lower($3)))
+      ORDER BY t.id`, [source.cityId, fields.startAt, post.forwardedFrom?.url ?? null, post.url]);
+    const candidates = rides.flatMap(ride => {
+      const match = matchRide(post, fields, ride, source.attributionMode);
+      return match ? [{ride, ...match}] : [];
+    }).sort((a,b) => Number(b.forwarded)-Number(a.forwarded) || Number(b.exact)-Number(a.exact) || b.reasons.length-a.reasons.length);
+    const best = candidates[0];
+    if (!best) return null;
+    post.textHash = textHash;
+    post.matchInfo = { reasons: best.reasons, target: best.ride.id, fields: serializeSourceRevision(fields) };
+    if (!best.automatic || candidates.length > 1) {
+      post.candidateTripId = best.ride.id;
+      return this.finish(post, textHash, { status: "skipped", skipReason: "Возможный дубль · проверьте в модерации" });
+    }
+    await this.dataSource.transaction(manager => this.linkPost(manager, post, best.ride.id, best.promote ? "primary" : "copy"));
+    return "updated";
+  }
+
+  async listDuplicates() {
+    return this.dataSource.query(`
+      SELECT p.id, t.title, t.start_at AS "startAt", t.start_location_name AS location,
+        t.source_url AS url, o.display_name AS organizer, p.url AS "incomingUrl", t.distance_km AS distance, p.match_info->'fields'->>'distanceKm' AS "incomingDistance",
+        ARRAY(SELECT person.display_name FROM trip_leaders l JOIN organizers person ON person.id=l.person_organizer_id
+          WHERE l.trip_id=t.id AND l.status='active' AND l.is_public ORDER BY l.is_primary DESC, person.display_name) AS leaders,
+        ARRAY(SELECT person.display_name FROM jsonb_array_elements_text(p.organizer_resolution->'leaderPersonOrganizerIds') h
+          JOIN organizers person ON person.id::text=h.value ORDER BY person.display_name) AS "incomingLeaders",
+        p.match_info->'fields'->>'title' AS "incomingTitle", p.match_info->'fields'->>'startAt' AS "incomingStart",
+        p.match_info->'fields'->>'startLocationName' AS "incomingLocation", n.display_name AS "incomingOrganizer",
+        p.match_info->'reasons' AS reasons,
+        (t.management_mode='platform' AND t.source_sync_mode='automatic' AND t.pending_revision IS NULL
+          AND t.status IN ('published','pending_review') AND NOT EXISTS
+          (SELECT FROM imported_posts a WHERE a.trip_id=t.id AND NOT a.secondary AND (a.attribution_reviewed_at IS NOT NULL OR a.source_revision IS NOT NULL))) AS "canPromote",
+        EXTRACT(epoch FROM p.updated_at)::text || '/' || EXTRACT(epoch FROM t.updated_at)::text AS version
+      FROM imported_posts p JOIN trips t ON t.id=p.candidate_trip_id
+      LEFT JOIN organizers o ON o.id=t.organizer_id AND o.kind<>'channel' AND NOT EXISTS (SELECT FROM import_sources WHERE fallback_organizer_id=o.id)
+      LEFT JOIN organizers n ON n.id::text=p.organizer_resolution->>'organizerId' AND n.kind<>'channel'
+        AND NOT EXISTS (SELECT FROM import_sources WHERE fallback_organizer_id=n.id)
+      ORDER BY t.start_at`);
+  }
+
+  async decideDuplicate(id: string, version: string, decision: string, actor: string) {
+    if (!["copy","primary","separate"].includes(decision)) throw new BadRequestException("Неизвестное решение");
+    return this.dataSource.transaction(async manager => {
+      const [gate] = await manager.query("SELECT pg_try_advisory_xact_lock(hashtext($1)) AS locked", ["trip-import:all-sources"]);
+      if (!gate.locked) throw new ConflictException("Идёт импорт. Повторите после его завершения");
+      const [current] = await manager.query(`
+        SELECT p.id FROM imported_posts p JOIN trips t ON t.id=p.candidate_trip_id
+        WHERE p.id=$1 AND (EXTRACT(epoch FROM p.updated_at)::text || '/' || EXTRACT(epoch FROM t.updated_at)::text)=$2
+        FOR UPDATE OF p,t`, [id, version]);
+      if (!current) throw new ConflictException("Данные изменились. Обновите страницу");
+      const post = await manager.findOneByOrFail(ImportedPostEntity, { id });
+      await this.linkPost(manager, post, post.candidateTripId!, decision, actor);
+      return { tripId: post.tripId };
+    });
+  }
+
+  private async linkPost(manager: EntityManager, post: ImportedPostEntity, target: string, decision: string, actor?: string) {
+    const trip = await manager.findOneOrFail(TripEntity, { where: { id: target }, lock: { mode: "pessimistic_write" } });
+    const resolution = post.organizerResolution as unknown as OrganizerResolution;
+    const fields = deserializeSourceRevision(post.matchInfo!.fields!);
+    const source = await manager.findOneByOrFail(ImportSourceEntity, { id: post.sourceId });
+    post.tripId = target;
+    post.candidateTripId = null;
+    post.secondary = decision === "copy";
+    if (decision === "separate") {
+      const saved = await this.tripsService.createImported(fields, this.importTarget(source, resolution, "Отдельная поездка"), manager);
+      post.tripId = saved.id;
+    }
+    if (decision === "primary") {
+      const previous = await manager.find(ImportedPostEntity, { where: { tripId: target, secondary: false } });
+      if (trip.managementMode !== "platform" || trip.sourceSyncMode !== "automatic" || trip.pendingRevision ||
+          !["published","pending_review"].includes(trip.status) ||
+          previous.some(p => p.attributionReviewedAt || p.sourceRevision || (!actor && p.matchInfo?.actor))) {
+        throw new ConflictException("Сначала проверьте изменения и назначения поездки");
+      }
+      await manager.update(ImportedPostEntity, { tripId: target }, { secondary: true });
+      const mapped = this.tripsService.mapImportedFields(fields);
+      if (trip.status === "pending_review") Object.assign(trip, mapped);
+      else {
+        trip.pendingRevision = { ...mapped, startAt: fields.startAt.toISOString() };
+        trip.moderationStatus = "pending_review";
+        trip.submittedForReviewAt = new Date();
+      }
+      trip.moderationComment = "Проверьте данные первоисточника";
+      trip.importSourceId = source.id;
+      trip.sourceUrl = post.url;
+      if (resolution.status === "resolved" || !previous.some(p => p.attributionStatus === "resolved")) {
+        trip.organizerId = resolution.organizerId;
+        trip.importedOrganizerId = resolution.organizerId;
+      }
+      if (resolution.leaders.length) {
+        await manager.delete(TripLeaderEntity, { tripId: target, source: "telegram_import", canManage: false });
+        await this.tripsService.insertImportedLeaders(manager, target, resolution.leaders);
+      }
+      await manager.save(TripEntity, trip);
+    }
+    post.matchInfo = { reasons: post.matchInfo!.reasons, decision, actor, target };
+    post.status = "imported";
+    post.skipReason = post.secondary ? "Дополнительная публикация" : null;
+    await manager.save(ImportedPostEntity, post);
+    await AuditService.record(manager, {
+      actorUserId: actor ?? null, organizerId: null, tripId: post.tripId,
+      action: "import.duplicate_decided", targetType: "imported_post", targetId: post.id,
+      metadata: { decision, method: actor ? "manual" : "automatic" },
+    });
   }
 
   private async finish(

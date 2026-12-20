@@ -569,3 +569,11 @@ export async function getOrganizerAuthState(): Promise<"allowed" | "telegram-req
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Unknown API error";
 }
+
+export async function listDuplicateReviews() {
+  return (await createClient({ requireUserSession: true })).listDuplicates();
+}
+
+export async function decideDuplicate(id: string, version: string, decision: string) {
+  await (await createClient({ requireUserSession: true })).decideDuplicate(id, version, decision);
+}

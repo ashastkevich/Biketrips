@@ -260,6 +260,23 @@ test("owner approves a request for trip organizer access", async ({ page }) => {
   await expect(page.getByText(accounts.participant.name, { exact: true })).toBeVisible();
 });
 
+test("moderation links a duplicate without publishing another trip", async ({ page }) => {
+  await as(page, accounts.platform);
+  await page.goto("/admin/moderation");
+  const pair = page.locator("form").filter({ hasText: "E2E repost" });
+  await expect(pair).toContainText("E2E Club Leader Ride");
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(pair.getByRole("button", { name: "Связать как репост" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await pair.getByRole("button", { name: "Связать как репост" }).click();
+  await expect(page).toHaveURL(/compared=1/);
+  await expect(pair).toHaveCount(0);
+  await page.getByText("Дополнительные публикации · 1").click();
+  await expect(page.getByRole("link", { name: "https://t.me/MskVelo/990" })).toBeVisible();
+});
+
 test("moderation edits leaders inline and cancels unsaved changes", async ({ page }) => {
   await as(page, accounts.platform);
   await page.goto("/admin/moderation");
