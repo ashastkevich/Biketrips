@@ -57,3 +57,87 @@ describe("cross-channel identity", () => {
     ).toBe(false);
   });
 });
+
+describe("edited announcements from another channel", () => {
+  const text = "Зовите друзей на прогулку вдоль реки через старый парк до городской площади";
+  const original = {
+    ...post,
+    text: "Сбор 11:45. Старт в 12:00. " + text + " По дороге будет остановка.",
+    organizerResolution: null,
+    attributionStatus: null,
+  };
+  const draft = {
+    ...fields,
+    startAt: new Date("2026-10-25T08:45:00Z"),
+    title: "Воскресный выезд",
+    distanceKm: null,
+  };
+  const copy = {
+    ...ride,
+    text,
+    title: "Осенняя Москва",
+    start: draft.startAt,
+    club: null,
+    leaders: [],
+    distance: null,
+  };
+  it("finds shortened text with a completely different title without auto-linking", () => {
+    expect(matchRide(original, draft, copy, "own_club")).toMatchObject({
+      automatic: false,
+      reasons: expect.arrayContaining(["Совпадают фрагменты анонса"]),
+    });
+  });
+  it("uses a shortened title even without overlapping descriptions", () => {
+    const matched = matchRide(
+      { ...original, text: "Новый текст" },
+      { ...draft, title: "Лёгкая велокатка по центру" },
+      { ...copy, title: "Легкая велокатка по центру города" },
+      "own_club"
+    );
+    expect(matched?.reasons).toContain("Похожие названия");
+    expect(matched?.automatic).toBe(false);
+  });
+  it.each(["Сбор в 11:45. Старт в 12:00.", "11.45 — встреча. <b>Старт 12.00</b>"])(
+    "distinguishes meeting from departure in %s",
+    (prefix) => {
+      const departure = new Date("2026-10-25T09:00:00Z");
+      for (const reverse of [false, true]) {
+        const match = matchRide(
+          { ...original, text: prefix + " " + text },
+          { ...draft, startAt: reverse ? departure : draft.startAt },
+          { ...copy, start: reverse ? draft.startAt : departure },
+          "own_club"
+        );
+        expect(match?.reasons).toContain("Время сбора и старта");
+        expect(match?.automatic).toBe(false);
+      }
+    }
+  );
+  it.each(["Сбор 11:45", "Старт 11:45. Старт 12:00", "11:45, 12:00", "Сбор 11:45, старт 12:20"])(
+    "ignores proximity alone for %s",
+    (prefix) => {
+      expect(
+        matchRide(
+          { ...original, text: prefix + " " + text },
+          draft,
+          { ...copy, start: new Date("2026-10-25T09:00:00Z") },
+          "own_club"
+        )
+      ).toBeNull();
+    }
+  );
+  it("ignores matching map links and separate dates", () => {
+    const link = "https://example.org/a/b/c/d/e/f/g/h/i/j/k/l/m/n";
+    expect(
+      matchRide(
+        { ...original, text: "Туда " + link },
+        draft,
+        { ...copy, text: "Обратно " + link },
+        "own_club"
+      )
+    ).toBeNull();
+    expect(
+      matchRide(original, draft, { ...copy, start: new Date("2026-10-26T08:45:00Z") }, "own_club")
+    ).toBeNull();
+  });
+});

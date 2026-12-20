@@ -707,7 +707,7 @@ export class TripImportsService {
     const candidates = rides.flatMap(ride => {
       const match = matchRide(post, fields, ride, source.attributionMode);
       return match ? [{ride, ...match}] : [];
-    }).sort((a,b) => Number(b.forwarded)-Number(a.forwarded) || Number(b.exact)-Number(a.exact) || b.reasons.length-a.reasons.length);
+    }).sort((a,b) => Number(b.forwarded)-Number(a.forwarded) || Number(b.exact)-Number(a.exact) || b.evidence-a.evidence);
     const best = candidates[0];
     if (!best) return null;
     post.textHash = textHash;

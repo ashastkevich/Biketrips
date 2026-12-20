@@ -16,6 +16,60 @@ function normalized(text: string) {
     .replace(/ +/g, " ");
 }
 
+// Treat formatting and link targets as decoration. A long map URL must not
+// make two unrelated rides from the same station look like a copied post.
+function plain(text: string) {
+  return normalized(text.replace(/https?:\/\/[^\s)]+/gi, " ")).replace(/ё/g, "е");
+}
+
+function words(text: string) {
+  return text.match(/[\p{L}\d]+/gu) ?? [];
+}
+
+function phrases(text: string) {
+  const tokens = words(text);
+  return new Set(tokens.slice(2).map((_, i) => tokens.slice(i, i + 3).join(" ")));
+}
+
+function overlap(left: Set<string>, right: Set<string>, minimum: number, fraction: number) {
+  const shorter = Math.min(left.size, right.size);
+  if (shorter < minimum) return false;
+  const shared = [...left].filter((value) => right.has(value)).length;
+  return shared >= minimum && shared >= shorter * fraction;
+}
+
+function sharesPassage(left: string, right: string) {
+  const a = phrases(left);
+  const b = phrases(right);
+  // A rewritten introduction can leave only the programme in common.
+  return overlap(a, b, 8, 0.55) || overlap(a, b, 25, 0.3);
+}
+
+function similarTitle(left: string, right: string) {
+  const terms = (title: string) => new Set(words(plain(title)).filter((word) => word.length >= 4));
+  return overlap(terms(left), terms(right), 2, 0.75);
+}
+
+const moscowClock = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Moscow",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+// The extractor normally chooses the meeting time. Only bridge two different
+// times if one announcement gives both and labels the later one as departure.
+function meetingAndStart(text: string, earlier: string, later: string) {
+  const clocks = text.replace(
+    /(?<!\d)(?<!\d\.)(\d{1,2})[:.](\d{2})(?!\d|\.\d)/g,
+    (_, hour: string, minute: string) => hour.padStart(2, "0") + ":" + minute
+  );
+  const departure =
+    /(?:^|[^\p{L}])(?:старт(?:уем)?|выезд|выезжаем|отправление)[\s:–—-]*(?:в\s*)?(\d{2}:\d{2})/gu;
+  const times = [...clocks.matchAll(departure)].map((match) => match[1]);
+  return clocks.includes(earlier) && times.includes(later) && !times.includes(earlier);
+}
+
 export interface ExistingRide {
   id: string;
   url: string;
@@ -34,7 +88,10 @@ export interface ExistingRide {
 }
 
 export function matchRide(
-  post: Pick<ImportedPostEntity, "text" | "url" | "organizerResolution" | "attributionStatus" | "extraction" | "forwardedFrom">,
+  post: Pick<
+    ImportedPostEntity,
+    "text" | "url" | "organizerResolution" | "attributionStatus" | "extraction" | "forwardedFrom"
+  >,
   fields: ImportedTripFields,
   ride: ExistingRide,
   mode: string
@@ -49,8 +106,10 @@ export function matchRide(
   const distance = fields.distanceKm != null && ride.distance != null;
   const sameDistance = distance && Number(ride.distance) === fields.distanceKm;
   const reasonsFromPost = post.organizerResolution?.reasons;
-  const provisional = Array.isArray(reasonsFromPost) && reasonsFromPost.includes("aggregator_organizer_requires_review");
-  const club = post.attributionStatus === "resolved" || provisional ? post.organizerResolution?.organizerId : null;
+  const provisional =
+    Array.isArray(reasonsFromPost) && reasonsFromPost.includes("aggregator_organizer_requires_review");
+  const club =
+    post.attributionStatus === "resolved" || provisional ? post.organizerResolution?.organizerId : null;
   const conflict = Boolean(club && ride.club && club !== ride.club);
   const sameClub = club && club === ride.club;
   const leaders = post.organizerResolution?.leaderPersonOrganizerIds;
@@ -65,8 +124,29 @@ export function matchRide(
   if (sameClub) reasons.push("Организатор");
   if (leader) reasons.push("Ведущий");
   if (route && ride.route === route) reasons.push("Маршрут");
-  if (normalized(fields.title) === normalized(ride.title)) reasons.push("Название");
-  if (!forwarded && !(sameText && sameTime) && !(reasons.length >= 3 && (sameTime || place))) return null;
+  const sameTitle = normalized(fields.title) === normalized(ride.title);
+  if (sameTitle) reasons.push("Название");
+  const delta = Math.abs(+ride.start - +fields.startAt);
+  const left = plain(post.text);
+  const right = plain(ride.text);
+  const earlier = moscowClock.format(Math.min(+ride.start, +fields.startAt));
+  const later = moscowClock.format(Math.max(+ride.start, +fields.startAt));
+  const twoTimes =
+    delta > 0 &&
+    delta <= 60 * 60_000 &&
+    earlier < later &&
+    (meetingAndStart(left, earlier, later) || meetingAndStart(right, earlier, later));
+  const relatedTime = sameTime || twoTimes;
+  const copied = !sameText && relatedTime && sharesPassage(left, right);
+  const titleOverlap = !sameTitle && relatedTime && similarTitle(fields.title, ride.title);
+  const priorMatch = forwarded || (sameText && sameTime) || (reasons.length >= 3 && (sameTime || place));
+  if (twoTimes) reasons.push("Время сбора и старта");
+  if (copied) reasons.push("Совпадают фрагменты анонса");
+  if (titleOverlap) reasons.push("Похожие названия");
+  // These signals can only add candidates to moderation, never grant automatic linkage.
+  const corroborated = place || sameClub || leader || (route && ride.route === route);
+  if (!priorMatch && !(relatedTime && corroborated && reasons.length >= 3)) return null;
+  const evidence = reasons.length;
   if (conflict) reasons.push("Разные организаторы");
   const attribution = (post.extraction?.trip as { attribution?: { sourceUsage?: string } })?.attribution;
   const promote =
@@ -91,5 +171,5 @@ export function matchRide(
     !(promote && (ride.locked || (ride.club && !club))) &&
     !(club && !ride.club && !promote) &&
     ride.status !== "cancelled";
-  return { reasons, promote, automatic, forwarded, exact };
+  return { reasons, promote, automatic, forwarded, exact, evidence };
 }
