@@ -433,6 +433,65 @@ describeDatabase("Import attribution and takeover PostgreSQL integration", () =>
     expect((await run(copy)).tripId).toBe(result.tripId);
   });
 
+  it.each([true, false])("keeps the club and both leaders when the aggregator names a leader, copy first %s", async first => {
+    const city = await dataSource.getRepository(CityEntity).findOneByOrFail({ slug: "moscow" });
+    const profiles = dataSource.getRepository(OrganizerEntity);
+    const makeProfile = async (displayName: string, kind: "club" | "person") => {
+      const user = await dataSource.getRepository(UserEntity).save({ name: displayName, role: "user" });
+      return profiles.save({ displayName, kind, userId: user.id, isClaimed: false });
+    };
+    const club = await makeProfile("Cycling club", "club");
+    const anna = await makeProfile("Anna", "person");
+    const max = await makeProfile("Max", "person");
+    const sources = dataSource.getRepository(ImportSourceEntity);
+    const posts = dataSource.getRepository(ImportedPostEntity);
+    const common = { title: "Announcements", organizerId: club.id, cityId: city.id, enabled: true };
+    const original = await sources.save({ ...common, handle: "direct" + first, attributionMode: "own_club",
+      defaultOrganizerId: club.id });
+    const copy = await sources.save({ ...common, handle: "digest" + first, attributionMode: "aggregator" });
+    const body = "Мы едем в субботу с вокзала к маяку по восточному берегу реки. " +
+      "Берите чай и запасную камеру. Встречаемся у башни в 10:00, дистанция 50 км.";
+    const gateway = {
+      fetchPosts: async (handle: string) => [{
+        channel: handle, messageId: 1, url: `https://t.me/${handle}/1`,
+        postedAt: handle === copy.handle ? "2099-06-01T10:30:00Z" : "2099-06-01T10:00:00Z",
+        text: handle === copy.handle ? body : body + "\nПоддержать наши заезды можно донатом",
+      }],
+      extract: async () => ({ extraction: { kind: "single_trip", trip: {
+        title: "До маяка", startDate: first ? "2099-06-20" : "2099-06-21", startTime: "10:00",
+        startLocationName: "Башня", distanceKm: 50, paceMinKmh: null, paceMaxKmh: null,
+        startLat: null, startLng: null, asphaltPercent: null, unpavedPercent: null,
+        attribution: { sourceUsage: "own_announcement", organizations: [], people: [], contacts: [] },
+      } } }),
+    };
+    const resolver = {
+      resolve: async (source: ImportSourceEntity) => {
+        const aggregator = source.id === copy.id;
+        const ids = aggregator ? [anna.id] : [anna.id, max.id];
+        return {
+          status: aggregator ? "needs_review" : "resolved", organizerId: aggregator ? anna.id : club.id,
+          reasons: aggregator ? ["aggregator_organizer_requires_review"] : ["verified_source_default_rule"],
+          leaderPersonOrganizerIds: ids,
+          leaders: ids.map(personOrganizerId => ({ personOrganizerId, isPrimary: aggregator })),
+        };
+      },
+    };
+    const service = new TripImportsService(sources, posts, trips, gateway as never,
+      { enqueueImportSummary: async () => undefined } as never, resolver as never, dataSource);
+    for (const source of first ? [copy, original] : [original, copy]) {
+      await service.runSource(source);
+      expect(source.lastError).toBeNull();
+    }
+    const main = await posts.findOneByOrFail({ sourceId: original.id });
+    const secondary = await posts.findOneByOrFail({ sourceId: copy.id });
+    expect(main.tripId).toBeTruthy();
+    expect(secondary).toMatchObject({ tripId: main.tripId, secondary: true });
+    const trip = await trips.getBySlugOrId(main.tripId!);
+    expect(trip).toMatchObject({ organizerId: club.id, importSourceId: original.id, sourceUrl: main.url });
+    expect(trip.leaders.map(l => l.personOrganizerId).sort()).toEqual([anna.id, max.id].sort());
+    expect(trip.leaders.every(l => !l.canManage)).toBe(true);
+  }, 60000);
+
   it("creates a channel atomically, enforces club eligibility and preserves schedule settings",async()=>{
     const city=await dataSource.getRepository(CityEntity).findOneByOrFail({slug:"moscow"});
     const admin=await dataSource.getRepository(UserEntity).save({name:"Source admin",role:"admin"});

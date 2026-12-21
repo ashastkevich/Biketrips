@@ -42,24 +42,39 @@ describe("cross-channel identity", () => {
     expect(messageKey("https://t.me/s/RwbMoscow/45?single")).toBe("rwbmoscow/45");
   });
   it("promotes a matching own announcement, preserving human decisions", () => {
-    expect(matchRide(post, fields, ride, "own_club")).toMatchObject({ automatic: true, promote: true });
+    expect(matchRide(post, fields, ride, "own_club")).toMatchObject({
+      automatic: true,
+      promote: true,
+    });
     expect(matchRide(post, fields, { ...ride, locked: true }, "own_club")?.automatic).toBe(false);
   });
   it("promotes a corroborated earlier mixed-channel original over an aggregator", () => {
-    expect(matchRide(post, fields, ride, "mixed")).toMatchObject({ automatic: true, promote: true });
-    for (const change of [{ locked: true }, { club: "other" }, { leaders: ["bob"] },
-      { origin: "https://t.me/other/34" }, { text: "Ride to park with a longer description" }]) {
+    expect(matchRide(post, fields, ride, "mixed")).toMatchObject({
+      automatic: true,
+      promote: true,
+    });
+    for (const change of [
+      { locked: true },
+      { club: "other" },
+      { leaders: ["bob"] },
+      { origin: "https://t.me/other/34" },
+      { text: "Ride to park with a longer description" },
+    ]) {
       expect(matchRide(post, fields, { ...ride, ...change }, "mixed")?.automatic).toBe(false);
     }
   });
 
   it("requires evidence beyond publication order, time and distance for mixed channels", () => {
-    expect(matchRide(post, fields, { ...ride, club: null, leaders: [] }, "mixed"))
-      .toMatchObject({ promote: false, automatic: false });
-    expect(matchRide({ ...post, attributionStatus: "unknown" }, fields, ride, "mixed"))
-      .toMatchObject({ promote: false, automatic: false });
+    expect(matchRide(post, fields, { ...ride, club: null, leaders: [] }, "mixed")).toMatchObject({
+      promote: false,
+      automatic: false,
+    });
+    expect(
+      matchRide({ ...post, attributionStatus: "unknown" }, fields, ride, "mixed")
+    ).toMatchObject({ promote: false, automatic: false });
     for (const change of [
-      { postedAt: ride.postedAt }, { postedAt: new Date(+ride.postedAt + 1) },
+      { postedAt: ride.postedAt },
+      { postedAt: new Date(+ride.postedAt + 1) },
       { forwardedFrom: { name: "Aggregator", url: ride.url } },
       { extraction: { trip: { attribution: { sourceUsage: "repost" } } } },
     ]) {
@@ -79,7 +94,8 @@ describe("cross-channel identity", () => {
       matchRide(post, fields, { ...ride, start: new Date(+start + 3600000) }, "own_club")?.automatic
     ).toBe(false);
     expect(
-      matchRide({ ...post, forwardedFrom: { name: "Other", url: null } }, fields, ride, "own_club")?.promote
+      matchRide({ ...post, forwardedFrom: { name: "Other", url: null } }, fields, ride, "own_club")
+        ?.promote
     ).toBe(false);
   });
 });
@@ -165,5 +181,125 @@ describe("edited announcements from another channel", () => {
     expect(
       matchRide(original, draft, { ...copy, start: new Date("2026-10-26T08:45:00Z") }, "own_club")
     ).toBeNull();
+  });
+});
+
+describe("edited club announcement and aggregator", () => {
+  const body =
+    "В субботу едем через сосновый бор к озеру и обратно по северной тропе. " +
+    "На берегу остановимся на чай. Встречаемся у станции, старт в 13:00, протяжённость 45 километров.";
+  const direct = { ...post, text: body + "\nПоддержать наши заезды можно добровольным донатом" };
+  const aggregate = {
+    ...ride,
+    text: body,
+    organizerKind: "person",
+    club: "anna",
+    provisional: true,
+  };
+
+  it("uses the direct club when the aggregator lists one of its leaders as organizer", () => {
+    const match = matchRide(direct, fields, aggregate, "own_club", "club");
+    expect(match).toMatchObject({ automatic: true, promote: true });
+    expect(match?.reasons).toContain("Агрегатор указал ведущего вместо клуба");
+  });
+
+  it("recognizes the same Komoot tour without dropping arbitrary query or fragment IDs", () => {
+    const incoming = {
+      ...direct,
+      extraction: {
+        trip: { ...post.extraction.trip, routeUrl: "https://www.komoot.com/tour/42?ref=share" },
+      },
+    };
+    expect(
+      matchRide(
+        incoming,
+        fields,
+        { ...aggregate, route: "https://www.komoot.com/tour/42" },
+        "own_club",
+        "club"
+      )?.automatic
+    ).toBe(true);
+    for (const [a, b] of [
+      ["https://www.komoot.com/tour/42", "https://www.komoot.com/tour/43"],
+      ["https://example.org/?route=a", "https://example.org/?route=b"],
+      ["https://example.org/#a", "https://example.org/#b"],
+    ]) {
+      const exact = { ...post, extraction: { trip: { ...post.extraction.trip, routeUrl: a } } };
+      expect(matchRide(exact, fields, { ...ride, route: b! }, "own_club")?.automatic).toBe(false);
+    }
+  });
+
+  it("keeps conflicting clubs, contacts, unconfirmed assignments and manual edits in review", () => {
+    for (const change of [
+      { organizerKind: "club" },
+      { club: "another-person" },
+      { provisional: false },
+      { locked: true },
+      { status: "cancelled" },
+      { leaders: [] },
+      { leaders: ["bob"] },
+    ]) {
+      expect(
+        matchRide(direct, fields, { ...aggregate, ...change }, "own_club", "club")?.automatic
+      ).toBe(false);
+    }
+    const contact = {
+      ...direct,
+      organizerResolution: { organizerId: "club", leaderPersonOrganizerIds: [] },
+    };
+    expect(matchRide(contact, fields, aggregate, "own_club", "club")?.automatic).toBe(false);
+  });
+
+  it("rejects parallel rides even with identical date, station, distance and a long shared template", () => {
+    for (const [a, b] of [
+      ["По берегу", "По лесу"],
+      ["Группа А", "Группа Б"],
+      ["Ride №1 by @club", "Ride №2 by @club"],
+      ["Темп 18–22", "Темп 25–30"],
+      ["Финиш в центре", "Финиш у моста"],
+      ["[Маршрут](https://example.org/a)", "[Маршрут](https://example.org/b)"],
+      ["[Запись](https://t.me/group_a)", "[Запись](https://t.me/group_b)"],
+    ]) {
+      const first = { ...direct, text: a + "\n" + body };
+      const second = { ...ride, text: b + "\n" + body };
+      expect(matchRide(first, fields, second, "own_club")?.automatic).toBe(false);
+    }
+    expect(
+      matchRide(
+        post,
+        { ...fields, paceMin: 30, paceMax: 35 },
+        { ...ride, paceMin: 20, paceMax: 25 },
+        "own_club"
+      )?.automatic
+    ).toBe(false);
+    expect(
+      matchRide(
+        direct,
+        { ...fields, title: "Заезд №12" },
+        { ...ride, title: "Заезд №13", text: direct.text },
+        "own_club"
+      )?.automatic
+    ).toBe(false);
+  });
+
+  it("does not grant priority to a later mixed channel or promote a forwarded copy", () => {
+    expect(
+      matchRide(
+        { ...direct, postedAt: new Date(+ride.postedAt + 1) },
+        fields,
+        aggregate,
+        "mixed",
+        "club"
+      )?.automatic
+    ).toBe(false);
+    expect(
+      matchRide(
+        { ...direct, forwardedFrom: { name: "Other", url: "https://t.me/other/4" } },
+        fields,
+        aggregate,
+        "own_club",
+        "club"
+      )?.automatic
+    ).toBe(false);
   });
 });

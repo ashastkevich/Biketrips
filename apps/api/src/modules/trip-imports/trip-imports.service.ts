@@ -701,23 +701,31 @@ export class TripImportsService {
   }
 
   private async matchAnnouncement(source: ImportSourceEntity, post: ImportedPostEntity, fields: ImportedTripFields, textHash: string): Promise<PostOutcome | null> {
-    const rides: ExistingRide[] = await this.dataSource.query(`
+    const rides: (ExistingRide & { incomingKind: string })[] = await this.dataSource.query(`
       SELECT t.id, p.url, p.posted_at AS "postedAt", p.forwarded_from->>'url' AS origin, p.text,
         t.start_location_name AS location, t.start_at AS start, t.distance_km AS distance, t.title,
         CASE WHEN p.attribution_status='resolved' OR p.organizer_resolution->'reasons' ? 'aggregator_organizer_requires_review'
           THEN t.organizer_id END AS club,
         ARRAY(SELECT person_organizer_id FROM trip_leaders WHERE trip_id=t.id AND status='active') AS leaders,
+        t.pace_min AS "paceMin", t.pace_max AS "paceMax",
+        o.kind AS "organizerKind", incoming.kind AS "incomingKind",
+        p.extraction#>>'{trip,attribution,sourceUsage}' AS "sourceUsage",
+        p.attribution_status AS "attributionStatus",
+        (p.organizer_resolution->'reasons' ?| ARRAY['aggregator_organizer_requires_review','legacy_explicit_attribution'])
+          AS provisional,
         s.attribution_mode AS mode, t.status, p.extraction#>>'{trip,routeUrl}' AS route,
         (t.management_mode='organizer' OR t.source_sync_mode='compare' OR p.attribution_reviewed_at IS NOT NULL
           OR p.source_revision IS NOT NULL OR t.pending_revision IS NOT NULL OR p.match_info->>'actor' IS NOT NULL) AS locked
       FROM trips t JOIN imported_posts p ON p.trip_id=t.id AND NOT p.secondary
       JOIN import_sources s ON s.id=p.source_id
+      LEFT JOIN organizers o ON o.id=t.organizer_id
+      LEFT JOIN organizers incoming ON incoming.id=$5
       WHERE t.source='telegram_import' AND t.city_id=$1 AND t.status IN ('published','pending_review','cancelled')
         AND (abs(extract(epoch from (t.start_at - $2::timestamptz))) < 10800
           OR lower(p.url)=lower($3) OR lower(p.forwarded_from->>'url') IN (lower($4),lower($3)))
-      ORDER BY t.id`, [source.cityId, fields.startAt, post.forwardedFrom?.url ?? null, post.url]);
+      ORDER BY t.id`, [source.cityId, fields.startAt, post.forwardedFrom?.url ?? null, post.url, post.organizerResolution?.organizerId ?? null]);
     const candidates = rides.flatMap(ride => {
-      const match = matchRide(post, fields, ride, source.attributionMode);
+      const match = matchRide(post, fields, ride, source.attributionMode, ride.incomingKind);
       return match ? [{ride, ...match}] : [];
     }).sort((a,b) => Number(b.forwarded)-Number(a.forwarded) || Number(b.exact)-Number(a.exact) || b.evidence-a.evidence);
     const best = candidates[0];
