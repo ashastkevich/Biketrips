@@ -21,7 +21,8 @@ export function pickEditorPost(trip: TripEntity): ImportedPostEntity | null {
 /** Reads a saved extraction without throwing on posts the current schema no longer accepts. */
 export function readPostAttribution(post: ImportedPostEntity): ExtractedAttribution | null {
   try {
-    return adaptPostExtraction(post.extraction).trip?.attribution ?? null;
+    const attribution = adaptPostExtraction(post.extraction).trip?.attribution ?? null;
+    return post.forwardedFrom && attribution ? { ...attribution, sourceUsage: "repost" } : attribution;
   } catch {
     return null;
   }

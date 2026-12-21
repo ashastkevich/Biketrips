@@ -74,6 +74,7 @@ export interface ExistingRide {
   id: string;
   url: string;
   origin: string | null;
+  postedAt: Date;
   text: string;
   location: string;
   start: Date;
@@ -90,7 +91,7 @@ export interface ExistingRide {
 export function matchRide(
   post: Pick<
     ImportedPostEntity,
-    "text" | "url" | "organizerResolution" | "attributionStatus" | "extraction" | "forwardedFrom"
+    "text" | "url" | "postedAt" | "organizerResolution" | "attributionStatus" | "extraction" | "forwardedFrom"
   >,
   fields: ImportedTripFields,
   ride: ExistingRide,
@@ -149,19 +150,21 @@ export function matchRide(
   const evidence = reasons.length;
   if (conflict) reasons.push("Разные организаторы");
   const attribution = (post.extraction?.trip as { attribution?: { sourceUsage?: string } })?.attribution;
-  const promote =
-    original ||
-    (!post.forwardedFrom &&
-      !forwarded &&
-      mode === "own_club" &&
-      attribution?.sourceUsage === "own_announcement" &&
-      ride.mode === "aggregator");
+  // Publication order can rank an already matched announcement, never establish a duplicate.
+  const ownAnnouncement = !post.forwardedFrom && !forwarded &&
+    attribution?.sourceUsage === "own_announcement" && ride.mode === "aggregator";
+  const earlierMixed = ownAnnouncement && mode === "mixed" && post.postedAt < ride.postedAt;
+  const mixedOrigin = earlierMixed && !ride.origin && post.attributionStatus === "resolved" &&
+    Boolean(sameClub || leader || (route && route === ride.route));
+  const promote = original || (ownAnnouncement && mode === "own_club") || mixedOrigin;
+  if (earlierMixed) reasons.push("Собственный анонс смешанного канала раньше агрегатора");
   const differentLeaders = Array.isArray(leaders) && leaders.length && ride.leaders.length && !leader;
   if (differentLeaders) reasons.push("Разные ведущие");
   if (distance && !sameDistance) reasons.push("Разная дистанция");
   const exact = sameText && sameTime && place && (sameDistance || sameClub || leader);
   const automatic =
     (forwarded || exact) &&
+    (!earlierMixed || mixedOrigin) &&
     !conflict &&
     !differentLeaders &&
     sameTime &&

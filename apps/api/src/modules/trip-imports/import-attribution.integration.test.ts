@@ -373,27 +373,32 @@ describeDatabase("Import attribution and takeover PostgreSQL integration", () =>
       .toEqual(expect.arrayContaining(["Анна", "Guest leader"]));
     expect(kept.find((leader) => leader.isPrimary)?.personOrganizer.displayName).toBe("Guest leader");
   }, 60_000);
-  it.each([true,false])("links reposts, protects the original and reviews conflicts, repost first %s", async first => {
+  it.each([
+    { mode: "own_club", first: true, day: "11" },
+    { mode: "own_club", first: false, day: "12" },
+    { mode: "mixed", first: true, day: "13" },
+    { mode: "mixed", first: false, day: "14" },
+  ] as const)("links $mode announcements, repost first $first", async ({ mode, first, day }) => {
     const city = await dataSource.getRepository(CityEntity).findOneByOrFail({ slug: "moscow" });
     const club = await dataSource.getRepository(OrganizerEntity).findOneByOrFail({ kind:"club" });
     const sources = dataSource.getRepository(ImportSourceEntity);
     const posts = dataSource.getRepository(ImportedPostEntity);
-    const make = (handle:string, attributionMode:"aggregator"|"own_club") => sources.save({
+    const make = (handle:string, attributionMode:ImportSourceEntity["attributionMode"]) => sources.save({
       handle, attributionMode, title:handle, organizerId:club.id, cityId:city.id, enabled:true,
     });
-    const original = await make("club"+first, "own_club");
-    const copy = await make("copy"+first, "aggregator");
+    const original = await make("club"+day, mode);
+    const copy = await make("copy"+day, "aggregator");
     let messageId = 1;
     let text = "Ride to park";
     const gateway = {
       fetchPosts: async (handle:string) => [{
-        channel:handle, messageId, text, postedAt:new Date().toISOString(), url:`https://t.me/${handle}/${messageId}`,
-        forwardedFrom:handle === copy.handle && messageId === 1 ? {name:original.title,url:`https://t.me/${original.handle}/1`} : null,
+        channel:handle, messageId, text, postedAt:handle === copy.handle ? "2099-06-01T10:30:00Z" : "2099-06-01T10:00:00Z", url:`https://t.me/${handle}/${messageId}`,
+        forwardedFrom:mode === "own_club" && handle === copy.handle && messageId === 1 ? {name:original.title,url:`https://t.me/${original.handle}/1`} : null,
       }],
       extract: async () => ({extraction:{kind:text==="cancel"?"cancellation":"single_trip",trip:{
-        title:"Park",startDate:first?"2099-06-11":"2099-06-12",startTime:"10:00",startLocationName:"Station",
+        title:"Park",startDate:"2099-06-"+day,startTime:"10:00",startLocationName:"Station",
         distanceKm:messageId===1?45:50, paceMinKmh:null,paceMaxKmh:null, startLat:null,startLng:null,
-        asphaltPercent:null,unpavedPercent:null, attribution:{organizations:[],people:[],contacts:[]},
+        asphaltPercent:null,unpavedPercent:null, attribution:{sourceUsage:"own_announcement",organizations:[],people:[],contacts:[]},
       }}}),
     };
     const service = new TripImportsService(sources,posts,trips,gateway as never,
@@ -409,6 +414,9 @@ describeDatabase("Import attribution and takeover PostgreSQL integration", () =>
     expect(a.tripId).toBeTruthy();
     expect(b.tripId).toBe(a.tripId);
     expect((await trips.getBySlugOrId(a.tripId!)).importSourceId).toBe(original.id);
+    expect((await posts.findOneByOrFail({sourceId: original.id, messageId})).secondary).toBe(false);
+    expect((await posts.findOneByOrFail({sourceId: copy.id, messageId})).secondary).toBe(true);
+    expect((await trips.getBySlugOrId(a.tripId!)).sourceUrl).toBe(`https://t.me/${original.handle}/1`);
     text="cancel";
     expect((await run(copy)).secondary).toBe(true);
     expect((await trips.getBySlugOrId(a.tripId!)).status).toBe("pending_review");

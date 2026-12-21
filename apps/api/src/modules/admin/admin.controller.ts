@@ -129,7 +129,9 @@ export class AdminController {
     const attribution = readPostAttribution(post) ?? (allowEmpty
       ? { organizations: [], people: [], contacts: [], sourceUsage: "unknown" as const } : null);
     if (!attribution) return null;
-    const options = await this.organizerResolver.describeAttributionOptions(attribution, trip.cityId);
+    const options = await this.organizerResolver.describeAttributionOptions(
+      attribution, trip.cityId, trip.importSource,
+    );
     return {
       postId: post.id,
       version: post.updatedAt.toISOString() + "/" + trip.updatedAt.toISOString(),

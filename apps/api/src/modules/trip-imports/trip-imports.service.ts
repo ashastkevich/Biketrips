@@ -497,9 +497,10 @@ export class TripImportsService {
         manager.getRepository(OrganizerAliasEntity), manager.getRepository(OrganizerExternalIdentityEntity),
         manager.getRepository(TelegramAccountEntity), manager.getRepository(ImportSourceEntity),
       );
+      const source = await manager.findOneBy(ImportSourceEntity, { id: post.sourceId });
       const selected = new Map<string, OrganizerEntity>();
       for (const ref of new Set([input.organizerRef, ...(input.leaderRefs ?? [])])) {
-        if (ref) selected.set(ref, await resolver.profileForOption(attribution, ref, trip.cityId));
+        if (ref) selected.set(ref, await resolver.profileForOption(attribution, ref, trip.cityId, source));
       }
       const organizer = input.organizerRef ? selected.get(input.organizerRef) : null;
       if (organizer && await manager.exists(ImportSourceEntity, { where: { fallbackOrganizerId: organizer.id } })) {
@@ -701,7 +702,7 @@ export class TripImportsService {
 
   private async matchAnnouncement(source: ImportSourceEntity, post: ImportedPostEntity, fields: ImportedTripFields, textHash: string): Promise<PostOutcome | null> {
     const rides: ExistingRide[] = await this.dataSource.query(`
-      SELECT t.id, p.url, p.forwarded_from->>'url' AS origin, p.text,
+      SELECT t.id, p.url, p.posted_at AS "postedAt", p.forwarded_from->>'url' AS origin, p.text,
         t.start_location_name AS location, t.start_at AS start, t.distance_km AS distance, t.title,
         CASE WHEN p.attribution_status='resolved' OR p.organizer_resolution->'reasons' ? 'aggregator_organizer_requires_review'
           THEN t.organizer_id END AS club,

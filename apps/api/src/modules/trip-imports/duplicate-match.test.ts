@@ -7,6 +7,7 @@ const ride: ExistingRide = {
   id: "ride",
   url: "https://t.me/mskvelo/12",
   origin: null,
+  postedAt: new Date("2098-12-20T14:00:00Z"),
   text: "Ride to park",
   location: "Station",
   start,
@@ -27,6 +28,7 @@ const fields = {
 } as ImportedTripFields;
 const post = {
   text: "<b>Ride</b> to park",
+  postedAt: new Date("2098-12-20T13:00:00Z"),
   url: "https://t.me/rwbmoscow/45",
   organizerResolution: { organizerId: "club", leaderPersonOrganizerIds: ["anna"] },
   attributionStatus: "resolved",
@@ -43,6 +45,30 @@ describe("cross-channel identity", () => {
     expect(matchRide(post, fields, ride, "own_club")).toMatchObject({ automatic: true, promote: true });
     expect(matchRide(post, fields, { ...ride, locked: true }, "own_club")?.automatic).toBe(false);
   });
+  it("promotes a corroborated earlier mixed-channel original over an aggregator", () => {
+    expect(matchRide(post, fields, ride, "mixed")).toMatchObject({ automatic: true, promote: true });
+    for (const change of [{ locked: true }, { club: "other" }, { leaders: ["bob"] },
+      { origin: "https://t.me/other/34" }, { text: "Ride to park with a longer description" }]) {
+      expect(matchRide(post, fields, { ...ride, ...change }, "mixed")?.automatic).toBe(false);
+    }
+  });
+
+  it("requires evidence beyond publication order, time and distance for mixed channels", () => {
+    expect(matchRide(post, fields, { ...ride, club: null, leaders: [] }, "mixed"))
+      .toMatchObject({ promote: false, automatic: false });
+    expect(matchRide({ ...post, attributionStatus: "unknown" }, fields, ride, "mixed"))
+      .toMatchObject({ promote: false, automatic: false });
+    for (const change of [
+      { postedAt: ride.postedAt }, { postedAt: new Date(+ride.postedAt + 1) },
+      { forwardedFrom: { name: "Aggregator", url: ride.url } },
+      { extraction: { trip: { attribution: { sourceUsage: "repost" } } } },
+    ]) {
+      expect(matchRide({ ...post, ...change }, fields, ride, "mixed")?.promote).toBe(false);
+    }
+    expect(matchRide(post, fields, { ...ride, mode: "own_club" }, "mixed")?.promote).toBe(false);
+    expect(matchRide(post, fields, { ...ride, mode: "mixed" }, "aggregator")?.promote).toBe(false);
+  });
+
   it("sends contradictory clubs, leaders and distances to review", () => {
     for (const change of [{ club: "other" }, { leaders: ["bob"] }, { distance: 100 }]) {
       expect(matchRide(post, fields, { ...ride, ...change }, "own_club")?.automatic).toBe(false);

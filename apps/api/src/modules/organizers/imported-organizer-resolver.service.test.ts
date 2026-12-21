@@ -292,3 +292,62 @@ describe("ImportedOrganizerResolver golden import cases", () => {
     expect(result.reasons).toContain("ambiguous_attribution_channel_fallback");
   });
 });
+describe("linked club announcements", () => {
+  const linked = { ...source, attributionMode: "own_club" as const, title: "Ракета",
+    handle: "rocket_moscow", defaultOrganizerId: "rocket" };
+  const rocket = { kind: "club" as const, id: "rocket", displayName: "Rocket", cityId: source.cityId };
+  const own = { ...empty, sourceUsage: "own_announcement" as const };
+
+  it.each([
+    ["Ракета", null], ["Rocket", null], ["Rocket Moscow", null], ["Ракета (Rocket)", null],
+    ["Ракетный велоклуб", "https://t.me/ROCKET_MOSCOW"],
+  ])("reuses the linked profile for %s on import and in moderation", async (name, telegram) => {
+    const { service, userRepository } = setup({ organizers: [rocket] });
+    const data = { ...own, organizations: [{ ...club, name: name!, telegram }] };
+    expect(await service.resolve(linked, data)).toMatchObject({ organizerId: rocket.id, status: "resolved" });
+    expect(await service.describeAttributionOptions(data, source.cityId, linked))
+      .toMatchObject([{ organizerId: rocket.id }]);
+    expect(await service.profileForOption(data, "organization:0", source.cityId, linked))
+      .toMatchObject({ id: rocket.id });
+    expect(userRepository.save).not.toHaveBeenCalled();
+  });
+
+  it("does not create a named club when the announcement type is unclear", async () => {
+    const { service, created } = setup({ organizers: [rocket] });
+    const data = { ...empty, organizations: [{ ...club, name: "Ракетный велоклуб" }] };
+    const result = await service.resolve(linked, data);
+    expect(result.status).toBe("needs_review");
+    expect(created().some(o => o.displayName === "Ракетный велоклуб")).toBe(false);
+    expect(await service.resolve(linked, {
+      ...empty, organizations: [{ ...club, url: "https://t.me/rocket_moscow" }],
+    })).toMatchObject({ status: "resolved", organizerId: rocket.id });
+  });
+
+  it("preserves a verified guest and its leaders", async () => {
+    const { service } = setup({
+      organizers: [rocket, { kind: "club", id: "guest", displayName: "Guest" }],
+      identities: [{ provider: "telegram_channel", handle: "guest", isVerified: true, organizerId: "guest" }],
+    });
+    const data = { ...own, organizations: [{ ...club, telegram: "@guest" }], people: [leader] };
+    expect(await service.resolve(linked, data)).toMatchObject({
+      organizerId: "guest", status: "resolved", leaders: [{ isPrimary: false }],
+    });
+  });
+
+  it("keeps an uncertain club in review without creating a named duplicate", async () => {
+    const { service, created } = setup({ organizers: [rocket] });
+    const data = { ...own, organizations: [{ ...club, name: "Ракета", telegram: "@another" }] };
+    const first = await service.resolve(linked, data);
+    const second = await service.resolve(linked, data);
+    expect(first.status).toBe("needs_review");
+    expect(first.organizerId).not.toBe(rocket.id);
+    expect(first.organizerId).toBe(second.organizerId);
+    expect(created().filter(o => o.telegramUsername === "another" || o.displayName === "Ракета")).toEqual([]);
+  });
+
+  it("does not inherit the linked club for reposts", async () => {
+    const { service } = setup({ organizers: [rocket] });
+    const data = { ...empty, sourceUsage: "repost" as const, organizations: [club] };
+    expect((await service.resolve(linked, data)).organizerId).not.toBe(rocket.id);
+  });
+});

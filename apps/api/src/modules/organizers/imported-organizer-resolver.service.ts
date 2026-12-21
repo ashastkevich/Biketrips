@@ -12,9 +12,22 @@ import { UserEntity } from "../../infrastructure/database/entities/user.entity.j
 import type { ExtractedAttribution } from "../trip-imports/trip-post-extraction.js";
 import { normalizeTelegramUsername } from "./imported-organizers.service.js";
 
-export const organizerResolutionAlgorithmVersion = "import-attribution-v2";
+export const organizerResolutionAlgorithmVersion = "import-attribution-v3";
 type AttributionOrganization = ExtractedAttribution["organizations"][number];
 type AttributionPerson = ExtractedAttribution["people"][number];
+
+type ClubSource = Pick<ImportSourceEntity, "title" | "attributionMode" | "defaultOrganizerId"> &
+  Partial<Pick<ImportSourceEntity, "handle">>;
+type ResolverSource = ClubSource & Pick<ImportSourceEntity, "id" | "cityId" | "organizerId" | "fallbackOrganizerId">;
+
+function linkedSource(source: ClubSource | null, attribution: ExtractedAttribution) {
+  if (source?.attributionMode !== "own_club" || !source.defaultOrganizerId) return null;
+  return { ...source, defaultOrganizerId: source.defaultOrganizerId, usage: attribution.sourceUsage };
+}
+
+function clubName(value: string) {
+  return normalizeName(value.replace(/^(?:анонсы|велоклуб|клуб)\s+/iu, "").replace(/[()]/g, ""));
+}
 
 /** Deterministic attribution: extraction supplies evidence, never access rights. */
 @Injectable()
@@ -30,8 +43,7 @@ export class ImportedOrganizerResolverService {
   ) {}
 
   async resolve(
-    source: Pick<ImportSourceEntity,
-      "id" | "cityId" | "title" | "attributionMode" | "defaultOrganizerId" | "organizerId" | "fallbackOrganizerId">,
+    source: ResolverSource,
     attribution: ExtractedAttribution,
   ): Promise<OrganizerResolution> {
     const [organizers, aliases, identities, accounts] = await Promise.all([
@@ -48,27 +60,36 @@ export class ImportedOrganizerResolverService {
     let organizerId: string | null = null;
     let status: OrganizerResolution["status"] = "unknown";
 
+    const binding = linkedSource(source, attribution);
     if (explicitOrganizations.length > 1) {
       status = "needs_review";
       reasons.push("multiple_explicit_organizations");
       for (const organization of explicitOrganizations) {
-        candidates.push(...this.matchClub(organization, source.cityId, organizers, aliases, identities));
+        candidates.push(...this.matchClub(organization, source.cityId, organizers, aliases, identities, binding));
       }
     } else if (explicitOrganizations.length === 1) {
       const organization = explicitOrganizations[0]!;
-      const matches = this.matchClub(organization, source.cityId, organizers, aliases, identities);
+      const matches = this.matchClub(organization, source.cityId, organizers, aliases, identities, binding);
       candidates.push(...matches);
       const ids = unique(matches.map((candidate) => candidate.organizerId));
       if (ids.length === 1 && !matches.some((candidate) => candidate.matchedBy === "name_city")) {
         organizerId = ids[0]!;
         status = "resolved";
-        reasons.push("explicit_organization_identity_or_alias");
+        reasons.push(matches.some((m) => m.matchedBy === "source_default")
+          ? "verified_source_default_rule" : "explicit_organization_identity_or_alias");
       } else if (ids.length > 1) {
         status = "needs_review";
         reasons.push("ambiguous_organization_candidates");
       } else if (ids.length === 1) {
         status = "needs_review";
         reasons.push("organization_name_requires_review");
+      } else if (binding && (binding.usage === "own_announcement" || binding.usage === "unknown") &&
+        organizers.some((o) => o.id === binding.defaultOrganizerId && o.kind === "club" && !o.mergedIntoOrganizerId)) {
+        // An unfamiliar name may be a variant of the linked club or a guest organizer.
+        // Leave the choice to moderation instead of registering another club.
+        status = "needs_review";
+        reasons.push("organization_name_requires_review");
+        candidates.push(...candidatesFor([binding.defaultOrganizerId], organizers, "source_default", organization.evidence));
       } else if (organization.confidence === "low") {
         status = "needs_review";
         reasons.push("low_confidence_explicit_organization");
@@ -167,7 +188,7 @@ export class ImportedOrganizerResolverService {
 
   /** One unclaimed club per source, reused; it carries no owner, membership or verification. */
   private async resolveChannelCandidate(
-    source: Pick<ImportSourceEntity, "id" | "cityId" | "title" | "organizerId" | "fallbackOrganizerId">,
+    source: ResolverSource,
   ): Promise<OrganizerEntity> {
     const fallbackId = source.fallbackOrganizerId ??
       (await this.sources.findOne({ where: { id: source.id } }))?.fallbackOrganizerId;
@@ -178,8 +199,9 @@ export class ImportedOrganizerResolverService {
     const channel = await this.organizers.findOne({ where: { id: source.organizerId } });
     const candidate = await this.createPlaceholder({
       kind: "club",
-      // The channel's own title reads better for riders than its @handle.
-      displayName: source.title?.trim() || channel?.displayName || "Канал-источник",
+      displayName: source.attributionMode === "own_club" && source.defaultOrganizerId
+        ? "Организатор не определён · " + source.title
+        : source.title?.trim() || channel?.displayName || "Канал-источник",
       // The handle stays on the legacy channel profile; copying it here would merge the two.
       telegramUsername: null,
       cityId: source.cityId,
@@ -195,6 +217,7 @@ export class ImportedOrganizerResolverService {
   async describeAttributionOptions(
     attribution: ExtractedAttribution,
     cityId: string | null = null,
+    source: ClubSource | null = null,
   ): Promise<AttributionOption[]> {
     const [organizers, aliases, identities, accounts] = await Promise.all([
       this.organizers.find({ where: { archivedAt: IsNull() } }),
@@ -218,7 +241,9 @@ export class ImportedOrganizerResolverService {
 
     attribution.organizations.forEach((organization, index) => {
       const telegram = normalizeTelegramUsername(organization.telegram);
-      const matches = this.matchClub(organization, cityId, organizers, aliases, identities);
+      const matches = this.matchClub(
+        organization, cityId, organizers, aliases, identities, linkedSource(source, attribution),
+      );
       const ids = unique(matches.map((candidate) => candidate.organizerId));
       push({
         ref: `organization:${index}`,
@@ -299,6 +324,7 @@ export class ImportedOrganizerResolverService {
     attribution: ExtractedAttribution,
     ref: AttributionOptionRef,
     cityId: string | null,
+    source: ClubSource | null = null,
   ): Promise<OrganizerEntity> {
     const [group, rawIndex] = ref.split(":");
     const index = Number(rawIndex);
@@ -318,8 +344,10 @@ export class ImportedOrganizerResolverService {
     if (group === "organization") {
       const organization = attribution.organizations[index];
       if (!organization) throw new BadRequestException("Unknown organization in the post");
-      const ids = unique(this.matchClub(organization, cityId, organizers, aliases, identities)
-        .map((candidate) => candidate.organizerId));
+      const matches = this.matchClub(
+        organization, cityId, organizers, aliases, identities, linkedSource(source, attribution),
+      );
+      const ids = unique(matches.map((candidate) => candidate.organizerId));
       const existing = ids.length === 1
         ? organizers.find((organizer) => organizer.id === ids[0])
         : undefined;
@@ -352,9 +380,12 @@ export class ImportedOrganizerResolverService {
     organizers: OrganizerEntity[],
     aliases: OrganizerAliasEntity[],
     identities: OrganizerExternalIdentityEntity[],
+    binding: ReturnType<typeof linkedSource>,
   ): ResolutionCandidate[] {
-    const clubs = organizers.filter((organizer) => organizer.kind === "club");
-    const telegram = normalizeTelegramUsername(organization.telegram);
+    const clubs = organizers.filter((organizer) => organizer.kind === "club" && !organizer.mergedIntoOrganizerId);
+    const telegram = normalizeTelegramUsername(organization.telegram) ??
+      (organization.url && /^(?:https?:\/\/)?t\.me\//i.test(organization.url)
+        ? normalizeTelegramUsername(organization.url) : null);
     if (telegram) {
       const verified = identities.filter((identity) =>
         identity.provider === "telegram_channel" && identity.isVerified &&
@@ -370,9 +401,24 @@ export class ImportedOrganizerResolverService {
         "alias", organization.evidence);
     }
     const name = normalizeName(organization.name);
-    return candidatesFor(clubs.filter((club) =>
-      normalizeName(club.displayName) === name && (!club.cityId || club.cityId === cityId))
-      .map((club) => club.id), clubs, "name_city", organization.evidence);
+    const named = clubs.filter((club) =>
+      normalizeName(club.displayName) === name && (!club.cityId || club.cityId === cityId));
+    const linked = binding && clubs.find((club) => club.id === binding.defaultOrganizerId);
+    if (linked && !named.some((club) => club.id !== linked.id)) {
+      const handles = [normalizeTelegramUsername(binding.handle), normalizeTelegramUsername(linked.telegramUsername)];
+      const names = [linked.displayName, binding.title, binding.handle ?? ""].map(clubName).filter(Boolean);
+      const label = clubName(organization.name);
+      // Some posts give both the channel title and the club name, e.g. Ракета (Rocket).
+      const matchesName = names.includes(label) ||
+        label === clubName(binding.title) + clubName(linked.displayName) ||
+        label === clubName(linked.displayName) + clubName(binding.title);
+      if (telegram ? handles.includes(telegram) : matchesName) {
+        // A repost can explicitly name the channel, but a similar name alone is not proof.
+        const certain = telegram || binding.usage === "own_announcement";
+        return candidatesFor([linked.id], clubs, certain ? "source_default" : "name_city", organization.evidence);
+      }
+    }
+    return candidatesFor(named.map((club) => club.id), clubs, "name_city", organization.evidence);
   }
 
   private async resolvePerson(
