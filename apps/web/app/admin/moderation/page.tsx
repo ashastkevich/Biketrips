@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { TripDetail } from "@biketrips/domain";
+import { updateTag } from "next/cache";
 import Link from "next/link";
 import { noIndexMetadata } from "../../lib/site";
 import { notFound, redirect } from "next/navigation";
@@ -45,6 +46,9 @@ async function moderationAction(formData: FormData) {
   } catch (error) {
     const message = error instanceof Error ? error.message : "Не удалось сохранить решение";
     redirect(`/admin/moderation?error=${encodeURIComponent(message)}`);
+  }
+  if (decision === "approve") {
+    updateTag("public-trips");
   }
   redirect(`/admin/moderation?saved=${imported ? "imported" : "1"}`);
 }

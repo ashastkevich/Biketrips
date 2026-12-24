@@ -110,10 +110,16 @@ test("E2E-005 organizer creates a club trip without losing the club context", as
   tripPath = await link.getAttribute("href") ?? "";
   tripId = (await api<Array<{ id: string; title: string }>>(accounts.owner, `/organizers/${clubId}/trips`)).find((trip) => trip.title === clubTripTitle)!.id;
   await as(page, accounts.platform);
+  await page.goto("/#rides");
+  const feedTrip = page.locator("#rides").getByText(clubTripTitle, { exact: true });
+  await expect(page.locator("#rides")).toBeVisible();
+  await expect(feedTrip).toHaveCount(0);
   await page.goto("/admin/moderation");
   const card = page.locator("article").filter({ hasText: clubTripTitle });
   await card.getByRole("button", { name: "Опубликовать" }).click();
   await expect(page.getByText("Решение сохранено")).toBeVisible();
+  await page.getByRole("link", { name: "Найти поездку" }).click();
+  await expect(feedTrip).toBeVisible();
 });
 
 test("E2E-004 admin manages club trips but not ownership", async ({ page }) => {
