@@ -52,6 +52,29 @@ describe("TelegramClaimGateway", () => {
     expect(fetcher.mock.calls.some(([url]) => url.endsWith("/getChatMember"))).toBe(false);
   });
 
+  it.each([
+    ["supergroup", false, "Мой клуб BT-123456789ABC", 200],
+    ["supergroup", false, "", 400],
+    ["supergroup", false, "BT-123456789ABCD", 400],
+    ["supergroup", true, "BT-123456789ABC", 403],
+    ["supergroup", undefined, "BT-123456789ABC", 403],
+    ["channel", false, "BT-123456789ABC", 403],
+  ] as const)("checks group descriptions only (%s, %s, %s)", async (type, canChange, description, status) => {
+    process.env.TELEGRAM_BOT_TOKEN = "999:test";
+    const fetcher = vi.fn(async (url: string) => {
+      expect(url).toMatch(/\/getChat$/);
+      return Response.json({ ok: true, result: {
+        id: -1001, type, username: "Club_Group", description,
+        permissions: canChange === undefined ? undefined : { can_change_info: canChange },
+      } });
+    });
+    const check = new TelegramClaimGateway(fetcher as typeof fetch)
+      .checkPublicCode("club_group", "-1001", "BT-123456789ABC", "supergroup");
+    if (status === 200) await expect(check).resolves.toBe("description");
+    else await expect(check).rejects.toMatchObject({ status });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects a reassigned handle even when the description contains the code", async () => {
     process.env.TELEGRAM_BOT_TOKEN = "999:test";
     const gateway = new TelegramClaimGateway(async () => Response.json({

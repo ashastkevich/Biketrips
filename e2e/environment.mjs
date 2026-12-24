@@ -44,6 +44,15 @@ async function seed() {
     );
   }
   await client.query(
+    `INSERT INTO organizers (id, user_id, display_name, kind, is_claimed, is_verified, city_id)
+     VALUES ('00000000-0000-4000-8000-000000000219', $1, 'E2E Group Club', 'club', false, false, $2)`,
+    [users[6][0], cityId],
+  );
+  await client.query(
+    `INSERT INTO organizer_external_identities (organizer_id, provider, external_id, handle, metadata)
+     VALUES ('00000000-0000-4000-8000-000000000219', 'telegram_channel', '-1009000000019', 'e2e_group', '{"chatType":"supergroup"}')`,
+  );
+  await client.query(
     `INSERT INTO organizers (id, user_id, display_name, kind, is_claimed, is_verified, telegram_username, city_id)
      VALUES ('00000000-0000-4000-8000-000000000201', $2, 'E2E Imported Club', 'club', false, false, 'e2e_imported_club', $1)`,
     [cityId, users[6][0]],

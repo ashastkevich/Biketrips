@@ -416,3 +416,23 @@ async function attributeImportedPost(page: Page, title: string): Promise<void> {
   await card.getByRole("button", { name: "Опубликовать" }).click();
   await expect(page.getByText("Решение сохранено")).toBeVisible();
 }
+
+test("claims a public group using only the description", async ({ page }) => {
+  const id = "00000000-0000-4000-8000-000000000219";
+  await as(page, accounts.participant);
+  await page.goto(`/organizers/${id}/claim`);
+  await expect(page.getByRole("heading", { name: "Подтвердите управление группой" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "@e2e_group" })).toHaveAttribute("href", "https://t.me/e2e_group");
+  await expect(page.getByText(/свежего анонса/)).toHaveCount(0);
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(page.getByText(/Сообщение в чате не подойдёт/)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  const code = await page.locator("main code").innerText();
+  await page.request.post(`http://127.0.0.1:${process.env.TELEGRAM_MOCK_PORT ?? "4191"}/`, {
+    form: { description: "Группа клуба " + code },
+  });
+  await page.getByRole("button", { name: "Проверить код" }).click();
+  await expect(page.getByRole("link", { name: "Перейти в кабинет клуба" })).toHaveAttribute("href", `/clubs/${id}`);
+});

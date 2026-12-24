@@ -467,7 +467,7 @@ export class BikeTripsApiClient {
   }
 
   async issueClubCode(id: string) {
-    return this.post<{ challenge: { handle: string; code: string; expiresAt: string } | null }>(
+    return this.post<{ challenge: { handle: string; chatType: "channel" | "supergroup"; code: string; expiresAt: string } | null }>(
       `/organizers/${encodeURIComponent(id)}/claim-requests/code`, {}, true,
     );
   }

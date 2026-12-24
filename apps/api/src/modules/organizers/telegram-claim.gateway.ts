@@ -22,6 +22,7 @@ interface TelegramChat {
   type: "channel" | "supergroup";
   username: string;
   description?: string;
+  restrictedGroupInfo: boolean;
 }
 
 /** Server-side Bot API adapter. Client-supplied Telegram IDs and statuses are never accepted. */
@@ -33,21 +34,27 @@ export class TelegramClaimGateway {
     this.fetcher = fetcher ?? fetch;
   }
 
-  async checkPublicCode(handle: string, chatId: string, code: string) {
+  async checkPublicCode(handle: string, chatId: string, code: string, expectedType: TelegramChat["type"] = "channel") {
     const token = process.env.TELEGRAM_BOT_TOKEN;
     if (!token || !/^[a-z][a-z0-9_]{3,31}$/.test(handle)) {
-      throw new ServiceUnavailableException("Проверка канала временно недоступна");
+      throw new ServiceUnavailableException("Проверка Telegram временно недоступна");
     }
     const checkIdentity = async () => {
       const chat = await this.getChat(token, handle);
-      if (chat.type !== "channel" || chat.id !== chatId || chat.username !== handle) {
-        throw new ForbiddenException("Данные канала изменились. Отправьте заявку на ручную проверку.");
+      if (chat.type !== expectedType || chat.id !== chatId || chat.username !== handle) {
+        throw new ForbiddenException("Данные Telegram изменились. Отправьте заявку на ручную проверку.");
+      }
+      if (chat.type === "supergroup" && !chat.restrictedGroupInfo) {
+        throw new ForbiddenException("Не удалось подтвердить, что описание группы могут менять только администраторы. Отправьте заявку на ручную проверку.");
       }
       return chat;
     };
     const chat = await checkIdentity();
     const containsCode = (text: string) => text.split(/[^A-Za-z0-9_-]+/).includes(code);
     if (containsCode(chat.description ?? "")) return "description";
+    if (chat.type === "supergroup") {
+      throw new BadRequestException("Код не найден в описании группы. Проверьте описание и повторите через несколько секунд.");
+    }
     // Only the channel's own visible messages qualify. Ignore forwarded messages and comments.
     try {
       const base = process.env.TELEGRAM_BOT_API_BASE_URL;
@@ -104,6 +111,7 @@ export class TelegramClaimGateway {
       throw new BadRequestException("Поддерживаются только Telegram-каналы и подключённые супергруппы");
     }
     return { id: String(value.id), type: value.type, username: value.username.replace(/^@/, "").toLowerCase(),
+      restrictedGroupInfo: isRecord(value.permissions) && value.permissions.can_change_info === false,
       description: typeof value.description === "string" ? value.description : undefined };
   }
 
@@ -138,7 +146,7 @@ export class TelegramClaimGateway {
     }
     if (!response.ok || !isRecord(body) || body.ok !== true || !("result" in body)) {
       // Do not expose or log Telegram's full response: it may contain unnecessary personal data.
-      throw new BadGatewayException("Не удалось проверить Telegram-канал; повторите попытку позже");
+      throw new BadGatewayException("Не удалось проверить Telegram. Повторите попытку позже");
     }
     return body.result;
   }

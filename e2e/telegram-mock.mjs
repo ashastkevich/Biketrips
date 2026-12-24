@@ -29,7 +29,9 @@ const server = http.createServer(async (request, response) => {
   const payload = JSON.parse(body || "{}");
   let result;
   if (request.url?.endsWith("/getChat")) {
-    result = { id: -1009000000001, type: "channel", description, username: "e2e_imported_club" };
+    result = payload.chat_id === "@e2e_group"
+      ? { id: -1009000000019, type: "supergroup", description, username: "e2e_group", permissions: { can_change_info: false } }
+      : { id: -1009000000001, type: "channel", description, username: "e2e_imported_club" };
   } else if (request.url?.endsWith("/getChatMember")) {
     const userId = Number(payload.user_id);
     result = { status: userId === 900007 || userId === 999999 ? "creator" : "member", user: { id: userId } };
