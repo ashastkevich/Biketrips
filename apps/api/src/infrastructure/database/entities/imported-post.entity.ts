@@ -82,6 +82,10 @@ export class ImportedPostEntity {
   @Column({ name: "attribution_reviewed_at", type: "timestamptz", nullable: true })
   attributionReviewedAt!: Date | null;
 
+  /** Last source version already processed, separate from a pending proposal. */
+  @Column({ name: "source_snapshot", type: "jsonb", nullable: true })
+  sourceSnapshot!: Record<string, unknown> | null;
+
   @Column({ name: "source_revision", type: "jsonb", nullable: true })
   sourceRevision!: Record<string, unknown> | null;
 

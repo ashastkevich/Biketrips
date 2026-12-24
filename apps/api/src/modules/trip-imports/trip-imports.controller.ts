@@ -154,6 +154,11 @@ export class ImportedPostAttributionController {
 }
 
 class ReviewSourceDto {
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  groups?: string[];
+
   @IsBoolean()
   apply!: boolean;
 
@@ -182,6 +187,6 @@ export class TripSourceRevisionController {
     @Body() body: ReviewSourceDto,
     @Req() request: { user: { id: string; role: "user" | "admin" } }
   ) {
-    return this.tripImportsService.reviewSourceRevision(id, body.apply, request.user, body.version);
+    return this.tripImportsService.reviewSourceRevision(id, body.apply, request.user, body.version, body.groups);
   }
 }

@@ -318,10 +318,11 @@ export class TripsController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   async takeOver(
+    @Body("organizerId") organizerId: string,
     @Param("id") id: string,
     @Req() request: { user: { id: string; role: "user" | "admin" } },
   ) {
-    return serializeTripDetail(await this.tripsService.takeOverImported(id, request.user));
+    return serializeTripDetail(await this.tripsService.takeOverImported(id, request.user, organizerId));
   }
 
   @Post(":id/cancel")

@@ -17,6 +17,8 @@ import { OrganizerEntity } from "../../infrastructure/database/entities/organize
 import { TelegramAccountEntity } from "../../infrastructure/database/entities/telegram-account.entity.js";
 import { UserEntity } from "../../infrastructure/database/entities/user.entity.js";
 import { issueSensitiveActionToken } from "../auth/sensitive-action.js";
+import { isTripImportEnabled } from "../trip-imports/import-schedule.js";
+import { ClubsService } from "./clubs.service.js";
 import { OrganizerClaimsService } from "./organizer-claims.service.js";
 import type { TelegramChatVerification, TelegramClaimGateway } from "./telegram-claim.gateway.js";
 
@@ -152,10 +154,46 @@ describeDatabase("OrganizerClaimsService PostgreSQL integration", () => {
     expect(await dataSource.getRepository(OrganizerMembershipEntity).count({ where: { organizerId: selected.id } })).toBe(0);
   });
 
+  it("binds a public code to one club and email-only claimant, expires it and prevents replay", async () => {
+    const club = await createOrganizer("club");
+    const alice = actor((await createUser("Alice")).id);
+    const bob = actor((await createUser("Bob")).id);
+    const source = await addSource(club.id, "codeclub");
+    await dataSource.manager.update(ImportSourceEntity, source.id, {
+      attributionMode: "own_club", defaultOrganizerId: club.id, externalId: "-10012345",
+    });
+    let publicCode = "";
+    const claims = new OrganizerClaimsService(dataSource, {
+      checkPublicCode: async (handle: string, chatId: string, code: string) => {
+        if (handle !== "codeclub" || chatId !== "-10012345" || code !== publicCode) throw new ForbiddenException();
+        return "description";
+      },
+    } as unknown as TelegramClaimGateway);
+    const first = (await claims.issueClubCode(club.id, alice)).challenge!;
+    expect(first.code).toMatch(/^BT-[A-F0-9]{12}$/);
+    expect((await claims.issueClubCode(club.id, alice)).challenge!.code).toBe(first.code);
+    await dataSource.query("UPDATE club_claim_codes SET expires_at = now() WHERE club_id = $1", [club.id]);
+    await expect(claims.verifyClubCode(club.id, alice)).rejects.toMatchObject({ status: 409 });
+    publicCode = (await claims.issueClubCode(club.id, alice)).challenge!.code;
+    expect(publicCode).not.toBe(first.code);
+    await claims.issueClubCode(club.id, bob);
+    await expect(claims.verifyClubCode(club.id, bob)).rejects.toMatchObject({ status: 403 });
+    expect(await dataSource.manager.countBy(OrganizerClaimRequestEntity, { organizerId: club.id })).toBe(0);
+    const result = await claims.verifyClubCode(club.id, alice);
+    expect(result.request).toMatchObject({ status: "approved", method: "verification_code" });
+    await expect(claims.verifyClubCode(club.id, alice)).rejects.toMatchObject({ status: 409 });
+    expect((await claims.issueClubCode(club.id, bob)).challenge).toBeNull();
+    expect(await dataSource.manager.findBy(OrganizerMembershipEntity, { organizerId: club.id }))
+      .toMatchObject([{ role: "owner", userId: alice.id }]);
+  });
+
   it("verifies a club creator, stable chat identity and audit without secrets", async () => {
     const user = await createUser("Club claimant", "100010", "club_owner");
     const club = await createOrganizer("club");
-    await addSource(club.id, "clubten");
+    const linked = await addSource(club.id, "clubten");
+    await dataSource.manager.update(ImportSourceEntity, linked.id, {
+      attributionMode: "own_club", defaultOrganizerId: club.id,
+    });
     const result = await service.verifyTelegram(club.id, actor(user.id), "clubten");
 
     expect(result.outcome).toBe("approved");
@@ -168,6 +206,17 @@ describeDatabase("OrganizerClaimsService PostgreSQL integration", () => {
       provider: "telegram_channel",
     });
     expect(identity).toMatchObject({ externalId: expectedChatId, handle: "clubten", isVerified: true });
+    expect(await dataSource.query("SELECT publication_mode FROM club_import_settings WHERE club_id = $1", [club.id]))
+      .toEqual([{ publication_mode: "auto" }]);
+    const clubs = new ClubsService(dataSource);
+    const overview = await clubs.importOverview(club.id, actor(user.id));
+    expect(overview.channels).toEqual([{
+      handle: "clubten", verified: true, configurableSourceId: linked.id, publicationMode: "auto", revision: 1, lastRunAt: null, state: isTripImportEnabled() ? "waiting" : "scheduler_disabled",
+    }]);
+    expect((await dataSource.manager.findOneByOrFail(ImportSourceEntity, { id: linked.id })).enabled).toBe(true);
+    await dataSource.manager.update(ImportSourceEntity, linked.id, { enabled: false });
+    expect((await clubs.importOverview(club.id, actor(user.id))).channels[0]?.state).toBe("paused");
+    await expect(clubs.importOverview(club.id, actor(randomUUID()))).rejects.toMatchObject({ status: 403 });
     const adminView = await service.listForAdmin("approved");
     expect(JSON.stringify(adminView.find((request) => request.id === result.request.id))).not.toContain("TELEGRAM_BOT_TOKEN");
   });
@@ -273,6 +322,7 @@ describeDatabase("OrganizerClaimsService PostgreSQL integration", () => {
 
     const approvedUser = await createUser("Approved user");
     const approvedClub = await createOrganizer("club");
+    await addSource(approvedClub.id, "manualchannel");
     const approved = await service.create(approvedClub.id, actor(approvedUser.id));
     expect((await service.listMine(actor(approvedUser.id)))[0]?.id).toBe(approved.id);
     const result = await service.approveManual(
@@ -281,6 +331,7 @@ describeDatabase("OrganizerClaimsService PostgreSQL integration", () => {
       "Права подтверждены модератором",
       issueSensitiveActionToken(admin.id).reauthToken,
     );
+    expect(await dataSource.query("SELECT * FROM club_import_settings WHERE club_id = $1", [approvedClub.id])).toEqual([]);
     expect(result).toMatchObject({ status: "approved", decisionComment: "Права подтверждены модератором" });
     expect(await dataSource.getRepository(OrganizerMembershipEntity).count({
       where: { organizerId: approvedClub.id, userId: approvedUser.id, role: "owner", status: "active" },

@@ -1,3 +1,4 @@
+import { sourceSyncModes } from "@biketrips/domain";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -14,6 +15,9 @@ import {
   getClubAudit,
   getClubMembers,
   getClubTrips,
+  getClubImportOverview,
+  setClubTripSync,
+  setChannelImport,
   getCurrentUser,
   inviteClubMember,
   revokeClubMember,
@@ -25,6 +29,7 @@ import { formatDateTime, tripStatusLabels } from "../../lib/labels";
 import { clearReauthToken, readReauthToken } from "../../lib/reauth-cookie";
 import { noIndexMetadata } from "../../lib/site";
 import { getTripHref } from "../../lib/trip-links";
+import { ClubImportPanel, decisionLabels } from "../club-import-panel";
 import { Button, LinkButton } from "../../ui/components";
 import styles from "../clubs.module.css";
 
@@ -61,6 +66,10 @@ const auditLabels: Record<string, string> = {
   "external_identity.verified": "Telegram-подтверждение обновлено",
   "external_identity.needs_reverification": "Требуется повторное подтверждение Telegram",
   "import.attribution_reviewed": "Атрибуция импортированной поездки изменена",
+  "import.channel_enabled": "Включён импорт новых анонсов",
+  "import.channel_disabled": "Отключён импорт новых анонсов",
+  "import.sync_mode": "Изменён режим обновления поездки",
+  "import.auto_updated": "Карточка обновлена из Telegram",
   "import.source_revision_applied": "Версия из источника применена",
   "import.source_revision_dismissed": "Версия из источника отклонена",
 };
@@ -77,6 +86,24 @@ async function runClubAction(id: string, operation: () => Promise<unknown>, succ
     back(id, { error: error instanceof Error ? error.message : "Действие не выполнено" });
   }
   back(id, { saved: success });
+}
+
+async function channelAction(formData: FormData) {
+  "use server";
+  const id = value(formData, "id");
+  const mode = value(formData, "mode");
+  if (mode !== "auto" && mode !== "manual") back(id, { error: "Выберите режим импорта" });
+  await runClubAction(id, () => setChannelImport(id, value(formData, "sourceId"), mode === "auto",
+    Number(value(formData, "revision"))), "channel");
+}
+
+async function syncAction(formData: FormData) {
+  "use server";
+  const id = value(formData, "id");
+  const mode = sourceSyncModes.find(item => item === value(formData, "mode"));
+  const previous = sourceSyncModes.find(item => item === value(formData, "previous"));
+  if (!mode || !previous) back(id, { error: "Выберите режим обновления" });
+  await runClubAction(id, () => setClubTripSync(id, value(formData, "tripId"), mode, previous), "sync");
 }
 
 async function updateAction(formData: FormData) {
@@ -166,13 +193,19 @@ export default async function ClubPage({ params, searchParams }: {
   const isManager = context.capabilities.canManageTeam;
   const auditPageSize = 30;
   const auditOffset = Math.max(0, Math.trunc(Number(query.auditOffset ?? 0)) || 0);
-  const [trips, members, auditPage, pending, accessRequests] = await Promise.all([
+  const [trips, members, auditPage, pending, accessRequests, overview] = await Promise.all([
     getClubTrips(id),
     isManager ? getClubMembers(id) : Promise.resolve([]),
     isManager ? getClubAudit(id, { limit: auditPageSize + 1, offset: auditOffset }) : Promise.resolve([]),
     isManager ? pendingClubInvitations(id) : Promise.resolve([]),
     context.capabilities.canTransferOwnership ? listAccessRequests(id) : Promise.resolve([]),
+    isManager && !club.archivedAt ? getClubImportOverview(id).catch(() => null) : undefined,
   ]);
+  const decisions = new Map(overview?.trips.map(item => [item.tripId, item]));
+  const questions = trips.filter(trip => {
+    const info = decisions.get(trip.id);
+    return info?.decision === "managed" && info.hasRevision && info.mode !== "locked";
+  }).sort((a, b) => Date.parse(a.startDateTime) - Date.parse(b.startDateTime));
   const audit = auditPage.slice(0, auditPageSize);
   const auditHasMore = auditPage.length > auditPageSize;
   const error = typeof query.error === "string" ? query.error : null;
@@ -187,7 +220,60 @@ export default async function ClubPage({ params, searchParams }: {
     {query.saved ? <p className={styles.notice} role="status">Изменения сохранены.</p> : null}
     {query.invited || query.transferred ? <section className={styles.notice}><strong>{query.transferred ? "Передача владения создана" : "Приглашение создано"}</strong><p>Передайте ссылку лично получателю. Она действует 7 дней.</p>{inviteToken ? <Link className={styles.link} href={`/invitations/${inviteToken}`}>Открыть приглашение</Link> : null}</section> : null}
 
-    <section className={styles.card}><h2>Поездки клуба</h2>{trips.length ? <ul className={styles.list}>{trips.map((trip) => <li className={styles.item} key={trip.id}><div><Link className={styles.link} href={getTripHref(trip)}>{trip.title}</Link><p>{formatDateTime(trip.startDateTime)} · {trip.city}</p></div><span>{tripStatusLabels[trip.status] ?? trip.status}</span></li>)}</ul> : <p className={styles.muted}>Поездок пока нет. Создайте первую от имени клуба.</p>}</section>
+    {overview === null ? <p role="status">Не удалось загрузить информацию об импорте.</p> : null}
+    {overview ? <ClubImportPanel overview={overview} clubId={id} channelAction={channelAction} /> : null}
+    {questions.length ? (
+      <section className={styles.card}>
+        <h2>Проверьте изменения из Telegram</h2>
+        <ul className={styles.list}>
+          {questions.map(trip => (
+            <li className={styles.item} key={trip.id}>
+              <Link className={styles.link} href={getTripHref(trip)}>{trip.title}</Link>
+              <span>{formatDateTime(trip.startDateTime)}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    ) : null}
+    <section className={styles.card}>
+      <h2>Поездки клуба</h2>
+      {trips.length ? <ul className={styles.list}>{trips.map(trip => {
+        const info = decisions.get(trip.id);
+        return (
+          <li className={styles.item} key={trip.id}>
+            <div className={styles.channel}>
+              <Link className={styles.link} href={getTripHref(trip)}>{trip.title}</Link>
+              <p>{formatDateTime(trip.startDateTime)} · {trip.city}</p>
+              {info ? <p>{decisionLabels[info.decision]}</p> : null}
+              {info?.decision === "managed" ? (
+                <form key={info.mode} action={syncAction} className={styles.form}>
+                  <input type="hidden" name="id" value={id} />
+                  <input type="hidden" name="tripId" value={trip.id} />
+                  <input type="hidden" name="previous" value={info.mode} />
+                  <label>Обновления из Telegram
+                    <select name="mode" defaultValue={info.mode}>
+                      {info.canSync || info.mode === "automatic" ? <option value="automatic">Автоматически</option> : null}
+                      <option value="compare">После проверки</option>
+                      <option value="locked">Только правки на сайте</option>
+                    </select>
+                  </label>
+                  {info.reviewReason === "missing_snapshot" ? (
+                    <p>Нет исходной версии. Откройте поездку для сверки или дождитесь новой редакции анонса.</p>
+                  ) : info.reviewReason === "review" ? (
+                    <p>Проверьте изменения на странице поездки.</p>
+                  ) : info.mode === "automatic" && !info.canSync ? (
+                    <p>Автообновление приостановлено. {info.reviewReason && info.reviewReason !== "not_connected"
+                      ? decisionLabels[info.reviewReason] : "Проверьте связь с каналом."}</p>
+                  ) : null}
+                  <div><Button size="small" type="submit" tone="secondary">Сохранить режим</Button></div>
+                </form>
+              ) : null}
+            </div>
+            <span>{tripStatusLabels[trip.status] ?? trip.status}</span>
+          </li>
+        );
+      })}</ul> : <p className={styles.muted}>Поездок пока нет. Создайте первую от имени клуба.</p>}
+    </section>
 
     {isManager ? <section className={styles.card}><h2>Команда</h2><p className={styles.muted}>Владелец управляет клубом и передаёт владение. Администратор управляет настройками, поездками и организаторами. Организатор поездок создаёт поездки и назначает ведущих.</p>
       <ul className={styles.list}>{members.filter((member) => member.status === "active").map((member) => <li className={styles.item} key={member.id}><div><strong>{member.user.name}</strong><p>{roleLabels[member.role]}{member.user.telegramUsername ? ` · @${member.user.telegramUsername}` : ""}</p>

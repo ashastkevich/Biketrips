@@ -35,6 +35,7 @@ export class TripImportsScheduler implements OnApplicationBootstrap, OnApplicati
     this.running = true;
     try {
       const result = await this.tripImportsService.runEnabledSources(readTripImportIntervalMs());
+      await this.tripImportsService.reconcileClubImports();
       if (result.created + result.updated + result.cancelled + result.errors > 0) {
         console.info("[BikeTrips] Telegram import", result);
       }

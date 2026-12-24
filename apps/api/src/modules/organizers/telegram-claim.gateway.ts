@@ -7,6 +7,8 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 
+import { parseChannelPreviewPage } from "../trip-imports/telegram-channel-preview.js";
+
 export interface TelegramChatVerification {
   chatId: string;
   handle: string;
@@ -19,6 +21,7 @@ interface TelegramChat {
   id: string;
   type: "channel" | "supergroup";
   username: string;
+  description?: string;
 }
 
 /** Server-side Bot API adapter. Client-supplied Telegram IDs and statuses are never accepted. */
@@ -28,6 +31,41 @@ export class TelegramClaimGateway {
 
   constructor(@Optional() fetcher?: typeof fetch | null) {
     this.fetcher = fetcher ?? fetch;
+  }
+
+  async checkPublicCode(handle: string, chatId: string, code: string) {
+    const token = process.env.TELEGRAM_BOT_TOKEN;
+    if (!token || !/^[a-z][a-z0-9_]{3,31}$/.test(handle)) {
+      throw new ServiceUnavailableException("Проверка канала временно недоступна");
+    }
+    const checkIdentity = async () => {
+      const chat = await this.getChat(token, handle);
+      if (chat.type !== "channel" || chat.id !== chatId || chat.username !== handle) {
+        throw new ForbiddenException("Данные канала изменились. Отправьте заявку на ручную проверку.");
+      }
+      return chat;
+    };
+    const chat = await checkIdentity();
+    const containsCode = (text: string) => text.split(/[^A-Za-z0-9_-]+/).includes(code);
+    if (containsCode(chat.description ?? "")) return "description";
+    // Only the channel's own visible messages qualify. Ignore forwarded messages and comments.
+    try {
+      const base = process.env.TELEGRAM_BOT_API_BASE_URL;
+      const preview = base && /^http:\/\/127\.0\.0\.1:\d+$/.test(base) ? base : "https://t.me";
+      const response = await this.fetcher(`${preview}/s/${handle}`, {
+        redirect: "error", signal: AbortSignal.timeout(6000),
+      });
+      if (!response.ok) throw new Error();
+      const posts = parseChannelPreviewPage(await response.text());
+      if (posts.some(post => post.channel.toLowerCase() === handle && !post.forwardedFrom && containsCode(post.text))) {
+        await checkIdentity();
+        return "post";
+      }
+    } catch (error) {
+      if (error instanceof ForbiddenException) throw error;
+      throw new BadGatewayException("Не удалось прочитать публикации. Добавьте код в описание канала или повторите позже.");
+    }
+    throw new BadRequestException("Код пока не найден. Проверьте текст и повторите через несколько секунд.");
   }
 
   async verifyChatAdministrator(handle: string, requesterUserId: string): Promise<TelegramChatVerification> {
@@ -46,7 +84,7 @@ export class TelegramClaimGateway {
       throw new ForbiddenException("Подтвердить клуб может только владелец или администратор Telegram-канала");
     }
     if (bot.status !== "creator" && bot.status !== "administrator") {
-      throw new BadRequestException("Добавьте бота BikeTrips администратором канала без прав публикации и повторите проверку");
+      throw new BadRequestException("Используйте код в описании канала или ручную проверку");
     }
     return {
       chatId: chat.id,
@@ -65,7 +103,8 @@ export class TelegramClaimGateway {
     if (value.type !== "channel" && value.type !== "supergroup") {
       throw new BadRequestException("Поддерживаются только Telegram-каналы и подключённые супергруппы");
     }
-    return { id: String(value.id), type: value.type, username: value.username.replace(/^@/, "").toLowerCase() };
+    return { id: String(value.id), type: value.type, username: value.username.replace(/^@/, "").toLowerCase(),
+      description: typeof value.description === "string" ? value.description : undefined };
   }
 
   private async getChatMember(token: string, chatId: string, userId: string): Promise<{ status: string }> {
@@ -89,7 +128,7 @@ export class TelegramClaimGateway {
         signal: AbortSignal.timeout(10_000),
       });
     } catch {
-      throw new BadGatewayException("Telegram временно недоступен; заявка сохранена, повторите проверку позже");
+      throw new BadGatewayException("Telegram временно недоступен; повторите проверку позже");
     }
     let body: unknown;
     try {
@@ -99,7 +138,7 @@ export class TelegramClaimGateway {
     }
     if (!response.ok || !isRecord(body) || body.ok !== true || !("result" in body)) {
       // Do not expose or log Telegram's full response: it may contain unnecessary personal data.
-      throw new BadGatewayException("Не удалось проверить Telegram-канал; заявка сохранена для повторной попытки");
+      throw new BadGatewayException("Не удалось проверить Telegram-канал; повторите попытку позже");
     }
     return body.result;
   }

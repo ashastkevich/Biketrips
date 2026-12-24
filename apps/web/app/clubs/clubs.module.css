@@ -38,3 +38,19 @@
   .actions { display: grid; }
   .actions > * { width: 100%; text-align: center; }
 }
+.channel { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+
+.claimCode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.claimCode code { font-size: clamp(18px, 4vw, 24px); font-weight: 700; user-select: all; }
+.card summary { cursor: pointer; font-weight: 700; }
+.card a { overflow-wrap: anywhere; }
+
+.item[id^="channel-"] { scroll-margin-top: 100px; }

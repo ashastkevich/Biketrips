@@ -18,7 +18,6 @@ export default defineConfig({
     browserName: "chromium",
     channel: "chromium",
     headless: true,
-    launchOptions: { args: ["--disable-gpu", "--disable-software-rasterizer"] },
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
   },
@@ -37,6 +36,9 @@ export default defineConfig({
         API_PORT: apiPort,
         DATABASE_URL: databaseUrl,
         JWT_SECRET: jwtSecret,
+        // Force local devCode delivery even if apps/api/.env configures real email.
+        UNISENDER_API_KEY: "",
+        SMTP_PASSWORD: "",
         TRIP_IMPORT_ENABLED: "false",
         TELEGRAM_BOT_TOKEN: "999999:e2e",
         TELEGRAM_BOT_API_BASE_URL: `http://127.0.0.1:${telegramMockPort}`,

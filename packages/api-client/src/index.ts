@@ -7,6 +7,8 @@ import type {
   CreateTripLeaderInput,
   City,
   ClubAuditEvent,
+  ClubImportOverview,
+  SourceSyncMode,
   ClubInvitationInput,
   ClubInvitationPreview,
   ClubMember,
@@ -150,16 +152,16 @@ export class BikeTripsApiClient {
     return this.post<TripDetail>(`/trips/${encodeURIComponent(id)}/withdraw-review`, {}, true);
   }
 
-  async takeOverTrip(id: string): Promise<TripDetail> {
-    return this.post<TripDetail>(`/trips/${encodeURIComponent(id)}/take-over`, {}, true);
+  async takeOverTrip(id: string, organizerId: string): Promise<TripDetail> {
+    return this.post<TripDetail>(`/trips/${encodeURIComponent(id)}/take-over`, { organizerId }, true);
   }
 
   async previewTripSourceRevision(id: string): Promise<SourceRevisionPreview> {
     return this.get(`/trips/${encodeURIComponent(id)}/source-sync/review`, true);
   }
 
-  async reviewTripSourceRevision(id: string, apply: boolean, version: string): Promise<{ id: string; tripId: string; applied: boolean }> {
-    return this.post(`/trips/${encodeURIComponent(id)}/source-sync/review`, { apply, version }, true);
+  async reviewTripSourceRevision(id: string, apply: boolean, version: string, groups?: string[]): Promise<{ id: string; tripId: string; applied: boolean }> {
+    return this.post(`/trips/${encodeURIComponent(id)}/source-sync/review`, { apply, version, groups }, true);
   }
 
   async getImportRegistry(): Promise<ImportRegistry> {
@@ -348,6 +350,21 @@ export class BikeTripsApiClient {
     return this.patch<OrganizerContext>(`/organizers/${encodeURIComponent(id)}`, input, true);
   }
 
+  async setChannelImport(id: string, sourceId: string, enabled: boolean, revision: number) {
+    return this.patch<{ enabled: boolean; revision: number }>(
+      `/organizers/${encodeURIComponent(id)}/import-channels/${encodeURIComponent(sourceId)}`, { enabled, revision }, true,
+    );
+  }
+
+  async setClubTripSync(id: string, tripId: string, mode: SourceSyncMode, previous: SourceSyncMode) {
+    const path = `/organizers/${encodeURIComponent(id)}/trips/${encodeURIComponent(tripId)}/sync`;
+    return this.patch<{ mode: SourceSyncMode }>(path, { mode, previous }, true);
+  }
+
+  async getClubImportOverview(id: string): Promise<ClubImportOverview> {
+    return this.get<ClubImportOverview>(`/organizers/${encodeURIComponent(id)}/import-overview`, true);
+  }
+
   async listClubTrips(id: string): Promise<TripSummary[]> {
     return this.get<TripSummary[]>(`/organizers/${encodeURIComponent(id)}/trips`, true);
   }
@@ -447,6 +464,16 @@ export class BikeTripsApiClient {
       { comment },
       true,
     );
+  }
+
+  async issueClubCode(id: string) {
+    return this.post<{ challenge: { handle: string; code: string; expiresAt: string } | null }>(
+      `/organizers/${encodeURIComponent(id)}/claim-requests/code`, {}, true,
+    );
+  }
+
+  async verifyClubCode(id: string) {
+    return this.post<OrganizerClaimVerification>(`/organizers/${encodeURIComponent(id)}/claim-requests/code/verify`, {}, true);
   }
 
   async verifyTelegramClaim(organizerId: string, handle?: string): Promise<OrganizerClaimVerification> {

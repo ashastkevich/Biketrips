@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -26,6 +27,7 @@ import { TelegramAccountEntity } from "../../infrastructure/database/entities/te
 import { AuditService } from "../audit/audit.service.js";
 import { NotificationsService } from "../notifications/notifications.service.js";
 import { consumeSensitiveActionToken } from "../auth/sensitive-action.js";
+import { connectClubImports, transferClubImports } from "./club-import-transfer.js";
 import { normalizeTelegramUsername } from "./imported-organizers.service.js";
 import type { OrganizerAccessActor } from "./organizer-access.service.js";
 import { TelegramClaimGateway, type TelegramChatVerification } from "./telegram-claim.gateway.js";
@@ -126,6 +128,98 @@ export class OrganizerClaimsService {
     });
   }
 
+  private async claimChannel(manager: EntityManager, id: string) {
+    // A user-supplied URL, a mention in an announcement or a recycled username cannot prove ownership.
+    const rows: { handle: string; chatId: string }[] = await manager.query(`
+      SELECT DISTINCT lower(handle) AS handle, external_id AS "chatId" FROM (
+        SELECT handle, external_id FROM organizer_external_identities
+          WHERE organizer_id = $1 AND provider = 'telegram_channel'
+        UNION ALL
+        SELECT handle, external_id FROM import_sources
+          WHERE default_organizer_id = $1 AND attribution_mode = 'own_club'
+      ) channels WHERE handle IS NOT NULL AND external_id ~ '^-[0-9]+$'
+      ORDER BY handle
+    `, [id]);
+    const channel = rows[0];
+    if (rows.length !== 1 || !channel || normalizeTelegramUsername(channel.handle) !== channel.handle) return null;
+    const source = await manager.findOne(ImportSourceEntity, {
+      where: { handle: channel.handle },
+      ...(manager.queryRunner?.isTransactionActive ? { lock: { mode: "pessimistic_write" as const } } : {}),
+    });
+    if (source && ((source.externalId && source.externalId !== channel.chatId) ||
+        (source.defaultOrganizerId && source.defaultOrganizerId !== id))) return null;
+    return { ...channel, sourceId: source?.attributionMode === "own_club" && source.defaultOrganizerId === id ? source.id : null };
+  }
+
+  async issueClubCode(id: string, actor: OrganizerAccessActor) {
+    const club = await this.getClaimableOrganizer(id);
+    if (club.kind !== "club" || club.isClaimed || await this.hasOwner(id)) return { challenge: null };
+    await this.assertActiveProfile(this.dataSource.manager, club);
+    const channel = await this.claimChannel(this.dataSource.manager, id);
+    if (!channel) return { challenge: null };
+    await this.dataSource.query("DELETE FROM club_claim_codes WHERE expires_at <= now()");
+    const [challenge]: { handle: string; code: string; expiresAt: Date }[] = await this.dataSource.query(`
+      INSERT INTO club_claim_codes AS c (club_id, user_id, handle, chat_id, code, expires_at)
+      VALUES ($1, $2, $3, $4, $5, now() + interval '30 minutes')
+      ON CONFLICT (club_id, user_id) DO UPDATE SET
+        handle = excluded.handle, chat_id = excluded.chat_id,
+        code = CASE WHEN (c.handle,c.chat_id) = (excluded.handle,excluded.chat_id) THEN c.code ELSE excluded.code END,
+        expires_at = CASE WHEN (c.handle,c.chat_id) = (excluded.handle,excluded.chat_id) THEN c.expires_at ELSE excluded.expires_at END
+      RETURNING handle, code, expires_at AS "expiresAt"
+    `, [id, actor.id, channel.handle, channel.chatId, "BT-" + randomBytes(6).toString("hex").toUpperCase()]);
+    return { challenge };
+  }
+
+  async verifyClubCode(id: string, actor: OrganizerAccessActor) {
+    const [proof] = await this.dataSource.query(`
+      WITH checked AS (
+        UPDATE club_claim_codes SET last_check_at = now()
+        WHERE club_id = $1 AND user_id = $2 AND expires_at > now()
+          AND (last_check_at IS NULL OR last_check_at < now() - interval '3 seconds')
+        RETURNING *
+      ) SELECT * FROM checked
+    `, [id, actor.id]);
+    if (!proof) throw new ConflictException("Подождите несколько секунд и проверьте актуальный код на странице.");
+    const placement = await this.telegram.checkPublicCode(proof.handle, proof.chat_id, proof.code);
+    const result = await this.dataSource.transaction(async manager => {
+      const club = await this.lockOrganizer(manager, id);
+      if (club.kind !== "club" || club.isClaimed || await this.activeOwner(manager, id)) {
+        throw new ConflictException("У клуба уже есть владелец");
+      }
+      const channel = await this.claimChannel(manager, id);
+      if (!channel || channel.handle !== proof.handle || channel.chatId !== proof.chat_id) {
+        throw new ConflictException("Канал изменился. Обновите страницу");
+      }
+      const [valid] = await manager.query(`
+        SELECT 1 FROM club_claim_codes WHERE club_id=$1 AND user_id=$2 AND code=$3 AND expires_at > clock_timestamp()
+        FOR UPDATE`, [id, actor.id, proof.code]);
+      if (!valid) throw new ConflictException("Срок действия кода истёк. Обновите страницу.");
+      const prior = await manager.findOne(OrganizerClaimRequestEntity, {
+        where: { organizerId: id, requesterUserId: actor.id, status: "pending" },
+        lock: { mode: "pessimistic_write" },
+      });
+      if (prior?.method === "manual" || prior?.evidence.accessRequest) throw new ConflictException("Заявка уже рассматривается");
+      const request = prior ?? manager.create(OrganizerClaimRequestEntity, {
+        organizerId: id, requesterUserId: actor.id, status: "pending",
+      });
+      request.method = "verification_code";
+      request.provider = "telegram_channel";
+      request.externalId = channel.chatId;
+      request.evidence = { handle: channel.handle, placement };
+      await manager.save(OrganizerClaimRequestEntity, request);
+      request.organizer = club;
+      await this.audit(manager, actor.id, id, "claim.requested", request.id, { method: request.method });
+      await this.approveAutomatic(manager, request, club, actor.id);
+      await this.verifyClubIdentity(manager, club, { ...channel, chatType: "channel" }, channel.sourceId, actor.id);
+      await connectClubImports(manager, id, actor.id);
+      await manager.query("DELETE FROM club_claim_codes WHERE club_id = $1", [id]);
+      return this.serialize(request);
+    }).catch(error => { throw this.translateConstraintConflict(error); });
+    await this.syncClaimedClub(id);
+    await this.notifyRequester(result, "claim_approved");
+    return { outcome: "approved", request: result };
+  }
+
   async verifyTelegram(
     id: string,
     actor: OrganizerAccessActor,
@@ -191,12 +285,19 @@ export class OrganizerClaimsService {
       }
       await this.approveAutomatic(manager, request, lockedOrganizer, actor.id);
       await this.verifyClubIdentity(manager, lockedOrganizer, verification, source?.id ?? null, actor.id);
+      await connectClubImports(manager, id, actor.id);
       return { request: this.serialize(request), outcome: "approved" };
     }).catch((error: unknown) => {
       throw this.translateConstraintConflict(error);
     });
-    if (result.outcome === "approved") await this.notifyRequester(result.request, "claim_approved");
-    else await this.notifyAdmins(await this.dataSource.getRepository(OrganizerClaimRequestEntity).findOneOrFail({ where: { id: result.request.id }, relations: { organizer: true } }));
+    if (result.outcome === "approved") {
+      await this.syncClaimedClub(id);
+      await this.notifyRequester(result.request, "claim_approved");
+    } else {
+      await this.notifyAdmins(await this.dataSource.getRepository(OrganizerClaimRequestEntity).findOneOrFail({
+        where: { id: result.request.id }, relations: { organizer: true },
+      }));
+    }
     return result;
   }
 
@@ -277,6 +378,7 @@ export class OrganizerClaimsService {
       if (request.status !== "pending") throw new ConflictException("Состояние заявки уже изменилось");
       const organizer = await this.lockOrganizer(manager, request.organizerId);
       await this.approveAutomatic(manager, request, organizer, request.requesterUserId);
+      if (organizer.kind === "club") await connectClubImports(manager, organizer.id, request.requesterUserId);
       request.method = "manual";
       request.reviewedByUserId = actor.id;
       request.decisionComment = comment.trim();
@@ -286,8 +388,18 @@ export class OrganizerClaimsService {
     }).catch((error: unknown) => {
       throw this.translateConstraintConflict(error);
     });
+    if (result.organizer.kind === "club") await this.syncClaimedClub(result.organizer.id);
     await this.notifyRequester(result, "claim_approved");
     return result;
+  }
+
+  private async syncClaimedClub(clubId: string) {
+    // The verified link is durable. A transient failure here is retried by the next import cycle.
+    try {
+      await this.dataSource.transaction(manager => transferClubImports(manager, { clubId }));
+    } catch {
+      console.warn("[BikeTrips] Club trip transfer deferred", clubId);
+    }
   }
 
   async reject(id: string, actor: OrganizerAccessActor, comment: string): Promise<OrganizerClaimRequest> {
@@ -335,6 +447,7 @@ export class OrganizerClaimsService {
         await manager.save(OrganizerExternalIdentityEntity, lockedIdentity);
         await this.refreshClubHandle(manager, lockedIdentity, verification.handle);
         await manager.update(OrganizerEntity, { id }, { isVerified: true, verifiedAt: lockedIdentity.verifiedAt });
+        await connectClubImports(manager, id, actor.id);
         await this.audit(manager, actor.id, id, "external_identity.verified", lockedIdentity.id, {
           provider: "telegram_channel",
         });
@@ -463,7 +576,7 @@ export class OrganizerClaimsService {
   private async verifyClubIdentity(
     manager: EntityManager,
     organizer: OrganizerEntity,
-    verification: TelegramChatVerification,
+    verification: Pick<TelegramChatVerification, "chatId" | "chatType" | "handle"> & { requesterUserId?: string },
     sourceId: string | null,
     actorUserId: string,
   ): Promise<void> {

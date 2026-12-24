@@ -238,10 +238,24 @@ test("Registry merge requires reauthentication and archives only the duplicate",
 test("E2E-009 claims an imported club through verified Telegram ownership", async ({ page }) => {
   const importedClubId = "00000000-0000-4000-8000-000000000201";
   await as(page, accounts.claimant);
-  await page.goto(`/organizers/${importedClubId}/claim`);
-  await page.getByLabel("Username официального канала").fill("e2e_imported_club");
-  await page.getByRole("button", { name: "Проверить права" }).click();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto(`/organizers/${importedClubId}`);
+  const offer = page.getByRole("link", { name: "Это мой клуб — получить управление" });
+  await expect(offer).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await offer.click();
+  await expect(page.getByText("@e2e_imported_club", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Username официального канала")).toHaveCount(0);
+  const code = await page.locator("main code").innerText();
+  expect(code).toMatch(/^BT-[A-F0-9]{12}$/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.request.post(`http://127.0.0.1:${process.env.TELEGRAM_MOCK_PORT ?? "4191"}/`, {
+    form: { description: "Клуб в Москве " + code },
+  });
+  await page.getByRole("button", { name: "Проверить код" }).click();
   await expect(page.getByText("Профиль подтверждён", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Перейти в кабинет клуба" })).toHaveAttribute("href", `/clubs/${importedClubId}`);
+  await expect(page.getByRole("button", { name: "Запросить доступ" })).toHaveCount(0);
   const contexts = await api<{ data: Array<{ organizer: { id: string; isVerified: boolean }; membershipRole: string }> }>(accounts.claimant, "/me/organizers");
   expect(contexts.data).toContainEqual(expect.objectContaining({
     organizer: expect.objectContaining({ id: importedClubId, isVerified: true }),
@@ -311,15 +325,27 @@ test("moderation edits leaders inline and cancels unsaved changes", async ({ pag
 test("E2E-010 attributes, takes over and reviews an imported trip", async ({ page }) => {
   await as(page, accounts.platform);
   await attributeImportedPost(page, "E2E Source Ride");
+  await page.goto("/trips/e2e-source-ride");
+  await expect(page.getByText("Управление поездкой", { exact: true })).toHaveCount(0);
   await as(page, accounts.claimant);
   await page.goto("/trips/e2e-source-ride");
-  await page.getByRole("button", { name: "Взять управление поездкой" }).click();
+  await page.getByText("Управление поездкой", { exact: true }).click();
+  await page.getByRole("button", { name: "Управлять поездкой в BikeTrips" }).click();
   await expect(page.getByText("Управление передано клубу", { exact: true })).toBeVisible();
-  await expect(page.locator("details").filter({ hasText: "место старта" })).toContainText("Новый старт E2E");
-  await expect(page.locator("details").filter({ hasText: "название" })).toContainText("E2E Source Ride Updated");
+  await expect(page.locator("details").filter({ has: page.locator(":scope > summary", { hasText: "место старта" }) })).toContainText("Новый старт E2E");
+  await expect(page.locator("details").filter({ has: page.locator(":scope > summary", { hasText: "название" }) })).toContainText("E2E Source Ride Updated");
+  await page.getByRole("checkbox", { name: "дистанция" }).uncheck();
   await page.getByRole("button", { name: "Применить изменения" }).click();
   await expect(page.getByText("Версия источника обработана", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "E2E Source Ride Updated" })).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/trips/e2e-source-ride");
+  await page.getByText("Снова обновлять из Telegram", { exact: true }).click();
+  await page.getByRole("checkbox", { name: "дистанция" }).check();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole("button", { name: "Применить изменения" }).click();
+  await expect(page.getByText("Версия источника обработана", { exact: true })).toBeVisible();
+  await expect(page.getByText("Снова обновлять из Telegram", { exact: true })).toHaveCount(0);
   const trip = await api<{ managementMode: string; sourceSyncMode: string; hasSourceRevision: boolean }>(accounts.claimant, "/trips/00000000-0000-4000-8000-000000000501");
   expect(trip).toMatchObject({ managementMode: "organizer", sourceSyncMode: "compare", hasSourceRevision: false });
 });

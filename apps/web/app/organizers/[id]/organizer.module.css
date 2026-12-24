@@ -92,20 +92,40 @@
   line-height: 1.5;
 }
 
+.offer {
+  flex: 1 1 320px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.offer h2,
+.activity h2 {
+  margin: 0 0 6px;
+  font-size: 19px;
+  line-height: 1.25;
+}
+
+.activity p {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
 .claimLink {
   padding: 9px 16px;
   color: #fff;
-  background: #229ed9;
+  background: #076f9d;
   border-radius: 999px;
   font-size: 14px;
   font-weight: 800;
   text-decoration: none;
-  white-space: nowrap;
+  text-align: center;
+  line-height: 1.4;
 }
 
 .claimLink:hover,
 .claimLink:focus-visible {
-  background: #1b8bc0;
+  background: #075e84;
 }
 
 .stats {

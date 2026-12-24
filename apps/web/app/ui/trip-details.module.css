@@ -887,3 +887,33 @@
   color: var(--green-dark);
   font-weight: 700;
 }
+
+.revisionChoices {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  margin: 14px 0;
+  padding: 12px;
+  border: 1px solid var(--dark-line);
+  border-radius: 12px;
+}
+
+.revisionChoices legend { font-weight: 700; }
+.revisionChoices label { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+.revisionChoices input { width: 18px; height: 18px; flex-shrink: 0; }
+
+.management {
+  border-top: 1px solid var(--border, #dedede);
+  padding-top: 14px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.management summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.management p {
+  margin: 12px 0;
+}

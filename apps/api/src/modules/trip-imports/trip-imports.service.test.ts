@@ -200,6 +200,44 @@ it("only schedules sources due by their own interval or the default", async () =
     expect(saved.at(-1)).toMatchObject({ status: "imported", tripId: "trip-1", kind: "single_trip" });
   });
 
+  it.each(["own_club", "mixed", "aggregator"] as const)(
+    "replays a %s announcement twice without changing its link or re-extracting it",
+    async (attributionMode) => {
+      const own = attributionMode === "own_club";
+      const channel = { ...source, attributionMode };
+      const post = createPost({
+        forwardedFrom: own ? null : { name: "Клуб", url: "https://t.me/club/7" },
+        text: "21 октября, 19:45. Выезжаем от МЦК Коптево",
+      });
+      const first = setup({ result: extraction({ trip: {
+        ...trip, attribution: { ...trip.attribution, sourceUsage: "own_announcement" },
+      } }) });
+      first.sourcesRepository.findOneOrFail.mockResolvedValue(channel);
+      first.gateway.fetchPosts.mockResolvedValue([post]);
+      await expect(first.service.runSource(channel)).resolves.toMatchObject({ created: 1 });
+      expect(first.importedOrganizers.resolve).toHaveBeenCalledWith(
+        channel, expect.objectContaining({ sourceUsage: own ? "own_announcement" : "repost" }),
+      );
+      const saved = first.saved.at(-1)!;
+      expect(saved).toMatchObject({ tripId: "trip-1", url: post.url, status: "imported" });
+      const replay = setup({ existing: { ...saved, id: "post-1" } });
+      replay.sourcesRepository.findOneOrFail.mockResolvedValue(channel);
+      replay.gateway.fetchPosts.mockResolvedValue([post]);
+      await expect(replay.service.runSource(channel)).resolves.toMatchObject({ unchanged: 1 });
+      expect(replay.gateway.extract).not.toHaveBeenCalled();
+      expect(replay.tripsService.createImported).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps the existing trip when the post text disappears", async () => {
+    const run = setup({ existing: { id: "post-1", tripId: "trip-1", textHash: "old" } });
+    run.gateway.fetchPosts.mockResolvedValue([createPost({ text: "  " })]);
+    await run.service.runSource(source);
+    expect(run.saved.at(-1)).toMatchObject({ tripId: "trip-1", sourceRevision: { kind: "unrecognized" } });
+    expect(run.tripsService.cancelImported).not.toHaveBeenCalled();
+    expect(run.gateway.extract).not.toHaveBeenCalled();
+  });
+
   it("tells the moderators what a run brought", async () => {
     const { service, notificationsService } = setup();
 
@@ -316,6 +354,14 @@ describe("TripImportsService attribution edge cases", () => {
     await expect(service.runSource(source)).rejects.toThrow("storage failure");
     expect(lockRunner.query).toHaveBeenLastCalledWith(expect.stringContaining("pg_advisory_unlock"), expect.any(Array));
     expect(lockRunner.release).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the previous field comparison and its baseline while a newer edit is retried", async () => {
+    const sourceRevision = { kind: "trip", title: "Pending" };
+    const sourceSnapshot = { kind: "trip", title: "Original" };
+    const run = setup({ existing: { id: "p", tripId: "t", textHash: "old", sourceRevision, sourceSnapshot }, result: null });
+    await run.service.runSource(source);
+    expect(run.saved.at(-1)).toMatchObject({ status: "error", textHash: "old", sourceRevision, sourceSnapshot });
   });
 
   it("discards a stale cancellation when a newer edit fails extraction", async () => {

@@ -53,12 +53,14 @@ export function Button({
 }
 
 export function LinkButton({
+  activity,
   href,
   tone = "primary",
   size = "medium",
   children,
   className,
 }: {
+  activity?: "registration";
   href: string;
   tone?: ButtonTone;
   size?: ButtonSize;
@@ -72,6 +74,7 @@ export function LinkButton({
 
   return (
     <ButtonLink
+      data-club-activity={activity}
       className={classes(styles.button, buttonToneClasses[tone], buttonSizeClasses[size], className)}
       href={href}
       {...(isExternal ? { target: "_blank", rel: "noopener noreferrer" } : {})}

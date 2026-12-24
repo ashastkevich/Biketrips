@@ -16,6 +16,7 @@ import { getParticipantInitials } from "../../lib/participant-groups";
 import { baseOpenGraph, noIndexMetadata } from "../../lib/site";
 import { getOrganizerJsonLd } from "../../lib/structured-data";
 import { Badge, TripCard } from "../../ui/components";
+import { ClubActivity } from "../../ui/club-activity";
 import { JsonLd } from "../../ui/json-ld";
 import styles from "./organizer.module.css";
 
@@ -62,6 +63,7 @@ export default async function OrganizerPage({ params }: OrganizerPageProps) {
 
   const inClub = profile.kind === "club" && !profile.isClaimable && !profile.accessUnavailable &&
     (await getOrganizerContexts()).some((context) => context.organizer.id === profile.id);
+  const activity = profile.activity;
   const isOwner = myProfile?.id === profile.id;
   const meta = [profile.city, `Организует поездки с ${formatOrganizingSince(profile.organizingSince)}`]
     .filter(Boolean)
@@ -98,7 +100,19 @@ export default async function OrganizerPage({ params }: OrganizerPageProps) {
           </div>
         </header>
 
-        {profile.isClaimable ? (
+        {profile.isClaimable && profile.kind === "club" ? (
+          <section className={styles.claim} aria-labelledby="club-claim-title">
+            <ClubActivity kind="offer" targetId={profile.id} />
+            <div className={styles.offer}>
+              <h2 id="club-claim-title">Вы представляете клуб «{profile.displayName}»?</h2>
+              <p>Управляйте страницей и командой клуба. Продолжайте публиковать анонсы в Telegram.
+                Подключение клуба сохранит импорт и привычный способ записи.</p>
+            </div>
+            <Link className={styles.claimLink} href={`/organizers/${profile.id}/claim`}>
+              Это мой клуб — получить управление
+            </Link>
+          </section>
+        ) : profile.isClaimable ? (
           <section className={styles.claim}>
             <p>Профиль создан по анонсам поездок. Отправьте заявку на ручную проверку.{profile.canVerifyTelegram ? " Также доступна проверка через Telegram." : ""}</p>
             <Link className={styles.claimLink} href={`/organizers/${id}/claim`}>Это мой профиль</Link>
@@ -120,6 +134,20 @@ export default async function OrganizerPage({ params }: OrganizerPageProps) {
             <dd>{profile.completedTripsCount}</dd>
           </div>
         </dl>
+
+        {activity ? (
+          <section className={styles.activity}>
+            <h2>Активность на BikeTrips</h2>
+            <p>С {new Date(activity.since).toLocaleDateString("ru-RU", {
+              day: "numeric", month: "long", timeZone: "Europe/Moscow",
+            })} по сегодня</p>
+            <dl className={styles.stats}>
+              {activity.published > 0 ? <div><dt>Опубликовано поездок</dt><dd>{activity.published}</dd></div> : null}
+              {activity.views > 0 ? <div><dt>Просмотров поездок</dt><dd>{activity.views}</dd></div> : null}
+              {activity.registrationClicks > 0 ? <div><dt>Переходов к записи</dt><dd>{activity.registrationClicks}</dd></div> : null}
+            </dl>
+          </section>
+        ) : null}
 
         {profile.bio ? (
           <section className={styles.card} aria-labelledby="organizer-bio-title">

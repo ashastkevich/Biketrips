@@ -13,7 +13,9 @@ import {
   canInviteClubRole,
   canRevokeClubRole,
   getOrganizerCapabilities,
+  type ClubImportOverview,
   type ClubInvitationPreview,
+  type SourceSyncMode,
   type OrganizerContext,
   type OrganizerMembershipRole,
 } from "@biketrips/domain";
@@ -37,6 +39,8 @@ import type {
   OwnershipTransferDto,
   UpdateClubDto,
 } from "./dto/club.dto.js";
+import { isTripImportEnabled } from "../trip-imports/import-schedule.js";
+import { clubActivitySummary } from "./club-activity.js";
 import { createInvitationToken, hashInvitationToken } from "./invitation-token.js";
 
 const invitationTtlMs = 7 * 24 * 60 * 60 * 1000;
@@ -49,6 +53,8 @@ const operationalAuditActions = new Set([
   "trip.updated",
   "trip.cancelled",
   "trip.taken_over",
+  "import.sync_mode",
+  "import.auto_updated",
   "trip_leader.invited",
   "trip_leader.accepted",
   "trip_leader.updated",
@@ -142,6 +148,94 @@ export class ClubsService {
       await manager.save(OrganizerEntity, club);
       await this.audit(manager, actor.id, id, "club.updated", "organizer", id, { changedFields });
       return this.toContext(club, membership.role);
+    });
+  }
+
+  async importOverview(id: string, actor: OrganizerAccessActor): Promise<ClubImportOverview> {
+    const manager = this.dataSource.manager;
+    await this.requireMembership(manager, id, actor, ["owner", "admin"]);
+    // Only show the club's own links. A mention in a post from an aggregator is not a connection.
+    const channels = await manager.query(`
+      WITH identities AS (
+        SELECT handle, external_id, is_verified AND metadata->>'needs_reverification' IS DISTINCT FROM 'true' AS verified
+        FROM organizer_external_identities WHERE organizer_id = $1 AND provider = 'telegram_channel' AND handle IS NOT NULL
+      ), sources AS (
+        SELECT * FROM import_sources WHERE organizer_id = $1
+          OR (attribution_mode = 'own_club' AND default_organizer_id = $1)
+      )
+      SELECT coalesce(s.handle, i.handle) AS handle, ch.publication_mode AS "publicationMode", ch.revision,
+        CASE WHEN ch.decision = 'eligible' AND ch.publication_mode IN ('auto', 'manual') THEN s.id END AS "configurableSourceId",
+        coalesce(i.verified AND (s.id IS NULL OR i.external_id = s.external_id), false) AS verified,
+        CASE WHEN s.id IS NULL THEN 'unlinked'
+             WHEN NOT s.enabled THEN 'paused'
+             WHEN NOT $2::boolean THEN 'scheduler_disabled'
+             WHEN s.last_error IS NOT NULL THEN 'error'
+             WHEN s.last_run_at IS NULL THEN 'waiting'
+             ELSE 'running' END AS state,
+        s.last_run_at AS "lastRunAt"
+      FROM sources s FULL JOIN identities i ON lower(i.handle) = lower(s.handle)
+      LEFT JOIN club_import_channels ch ON ch.source_id = s.id AND ch.club_id = $1
+      ORDER BY 1
+    `, [id, isTripImportEnabled()]);
+    const trips = await manager.query(
+      `SELECT trip_id AS "tripId", decision, a.can_transfer AS "canTransfer", a.can_auto_publish AS "canAutoPublish",
+         a.review_reason AS "reviewReason", t.source_sync_mode AS mode, can_sync AS "canSync",
+         EXISTS (SELECT FROM imported_posts p WHERE p.trip_id = t.id AND NOT p.secondary
+           AND p.source_revision IS NOT NULL) AS "hasRevision"
+       FROM club_import_assessment a JOIN trips t ON t.id = a.trip_id WHERE a.club_id = $1 ORDER BY trip_id`,
+      [id],
+    );
+    return { channels, trips, activity: await clubActivitySummary(manager, id) };
+  }
+
+  async setChannelImport(id: string, sourceId: string, actor: OrganizerAccessActor, enabled: boolean, revision: number) {
+    return this.dataSource.transaction(async manager => {
+      await this.requireMembership(manager, id, actor, ["owner", "admin"]);
+      const [updated] = await manager.query(`
+        WITH changed AS (
+          UPDATE club_import_settings cfg SET publication_mode = $4, updated_by = $5
+          FROM club_import_channels ch
+          WHERE cfg.club_id = $1 AND cfg.source_id = $2 AND cfg.revision = $3
+            AND ch.club_id = cfg.club_id AND ch.source_id = cfg.source_id AND ch.decision = 'eligible'
+            AND cfg.publication_mode IN ('auto', 'manual') AND cfg.publication_mode <> $4
+          RETURNING cfg.revision
+        ) SELECT revision, true AS changed FROM changed
+          UNION ALL
+          SELECT revision, false FROM club_import_channels WHERE club_id = $1 AND source_id = $2
+            AND revision = $3 AND decision = 'eligible' AND publication_mode = $4
+      `, [id, sourceId, revision, enabled ? "auto" : "manual", actor.id]);
+      if (!updated) throw new ConflictException("Настройки канала изменились. Обновите страницу.");
+      if (!updated.changed) return { enabled, revision };
+      await AuditService.record(manager, {
+        actorUserId: actor.id, organizerId: id, action: enabled ? "import.channel_enabled" : "import.channel_disabled",
+        targetType: "import_source", targetId: sourceId,
+      });
+      return { enabled, revision: updated.revision };
+    });
+  }
+
+  async setTripSyncMode(id: string, tripId: string, actor: OrganizerAccessActor, mode: SourceSyncMode, previous: SourceSyncMode) {
+    return this.dataSource.transaction(async manager => {
+      await this.requireMembership(manager, id, actor, ["owner", "admin"]);
+      const club = await manager.findOneByOrFail(OrganizerEntity, { id });
+      this.assertClubActive(club);
+      const trip = await manager.findOne(TripEntity, {
+        where: { id: tripId, organizerId: id, source: "telegram_import", managementMode: "organizer" },
+        lock: { mode: "pessimistic_write" },
+      });
+      if (!trip) throw new NotFoundException("Поездка не передана клубу");
+      const [assessment] = await manager.query("SELECT can_sync FROM club_import_assessment WHERE trip_id = $1", [tripId]);
+      if (!assessment || trip.sourceSyncMode !== previous) throw new ConflictException("Обновите список поездок");
+      if (mode === "automatic" && !assessment.can_sync) {
+        throw new ConflictException("Сначала проверьте канал и изменения исходного анонса");
+      }
+      trip.sourceSyncMode = mode;
+      await manager.save(TripEntity, trip);
+      await AuditService.record(manager, {
+        action: "import.sync_mode", actorUserId: actor.id, organizerId: id, tripId,
+        targetType: "trip", targetId: tripId, metadata: { sourceSyncMode: mode },
+      });
+      return { mode };
     });
   }
 

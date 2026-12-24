@@ -11,6 +11,8 @@ import {
   Req,
   UseGuards,
 } from "@nestjs/common";
+import { sourceSyncModes, type SourceSyncMode } from "@biketrips/domain";
+import { IsBoolean, IsIn, IsInt, Min } from "class-validator";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 
 import { JwtAuthGuard } from "../auth/jwt-auth.guard.js";
@@ -27,6 +29,23 @@ import {
 } from "./dto/club.dto.js";
 import type { OrganizerAccessActor } from "./organizer-access.service.js";
 import { TripLeadersService } from "./trip-leaders.service.js";
+
+class ChannelImportDto {
+  @IsBoolean()
+  enabled!: boolean;
+
+  @IsInt()
+  @Min(1)
+  revision!: number;
+}
+
+class SyncModeDto {
+  @IsIn(sourceSyncModes)
+  mode!: SourceSyncMode;
+
+  @IsIn(sourceSyncModes)
+  previous!: SourceSyncMode;
+}
 
 @ApiTags("organizers")
 @Controller("me")
@@ -62,6 +81,37 @@ export class ClubsController {
     @Req() request: { user: OrganizerAccessActor },
   ) {
     return this.clubsService.updateClub(id, request.user, dto);
+  }
+
+  @Get(":id/import-overview")
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  importOverview(@Param("id", new ParseUUIDPipe()) id: string, @Req() request: { user: OrganizerAccessActor }) {
+    return this.clubsService.importOverview(id, request.user);
+  }
+
+  @Patch(":id/import-channels/:sourceId")
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  setChannelImport(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("sourceId", ParseUUIDPipe) sourceId: string,
+    @Req() request: { user: OrganizerAccessActor },
+    @Body() input: ChannelImportDto,
+  ) {
+    return this.clubsService.setChannelImport(id, sourceId, request.user, input.enabled, input.revision);
+  }
+
+  @Patch(":id/trips/:tripId/sync")
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  setSyncMode(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("tripId", ParseUUIDPipe) tripId: string,
+    @Req() request: { user: OrganizerAccessActor },
+    @Body() input: SyncModeDto,
+  ) {
+    return this.clubsService.setTripSyncMode(id, tripId, request.user, input.mode, input.previous);
   }
 
   @Get(":id/trips")

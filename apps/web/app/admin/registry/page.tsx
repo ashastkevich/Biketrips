@@ -2,7 +2,7 @@ import type { ImportRegistry } from "@biketrips/domain";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { getCurrentUser, getImportRegistry, getRegistryReview, mergeOrganizer } from "../../lib/api";
+import { getCurrentUser, getImportRegistry, getRegistryReview, mergeOrganizer, takeOverTrip } from "../../lib/api";
 import { AppTopbar } from "../../lib/app-topbar";
 import { clearReauthToken, readReauthToken } from "../../lib/reauth-cookie";
 import { attributionStatusLabels, formatDateTime, tripStatusLabels } from "../../lib/labels";
@@ -115,6 +115,20 @@ export default async function Registry({ searchParams }: { searchParams: Promise
   const link = (n: number) => base + "?" + new URLSearchParams({ tab, q, state, reason, club: get("club"), leader: get("leader"), page: String(n) });
   const selected = trips.find(t => t.id === get("trip"));
   const review = selected ? await getRegistryReview(selected.id) : null;
+  const recipient = review?.trip.organizer;
+  const transferId = review?.trip.viewerCapabilities.canTakeOver ? review.trip.id : null;
+  const returnUrl = link(page) + "&trip=" + selected?.id;
+  async function transferAction() {
+    "use server";
+    if (!transferId || !recipient || (await getCurrentUser())?.role !== "admin") notFound();
+    try {
+      await takeOverTrip(transferId, recipient.id);
+    } catch {
+      redirect(returnUrl + "&error=" + encodeURIComponent("Не удалось передать управление. Проверьте организатора и его владельца."));
+    }
+    revalidatePath("/", "layout");
+    redirect(returnUrl + "&transferred=1");
+  }
   const source = profiles.find(p => !p.claimed && !p.requests && p.id === get("source"));
   return <><AppTopbar showCreateAction={false} /><main className={`shell app-content-shell ${s.page}`} style={{ overflowWrap: "anywhere", gridTemplateColumns: "minmax(0, 1fr)" }}>
     <header className={s.header}><div><p>Администрирование</p><h1>Реестр поездок и клубов</h1></div>
@@ -136,6 +150,12 @@ export default async function Registry({ searchParams }: { searchParams: Promise
       <p>{describe(selected.reasons)}</p>
       <details open><summary>Исходный анонс</summary><p style={{ whiteSpace: "pre-wrap" }}>{review.text || "Текст недоступен"}</p></details>
       <p>{selected.sourceUrl?.startsWith("https://t.me/") && <><a href={selected.sourceUrl} target="_blank" rel="noopener noreferrer" className={s.link}>Открыть пост в Telegram</a> · </>}<Link className={s.link} href={"/trips/" + selected.id}>Карточка поездки{selected.pending && " · проверить изменения"}</Link></p>
+      {get("transferred") && selected.managed && <p role="status">Управление передано организатору.</p>}
+      {transferId && recipient && <details>
+        <summary>Передать управление {recipient.kind === "club" ? "клубу" : "организатору"} «{recipient.displayName}»</summary>
+        <p>Команда организатора сможет редактировать эту поездку и управлять участниками. Изменения из Telegram потребуют подтверждения.</p>
+        <form action={transferAction}><Button type="submit" tone="secondary">Подтвердить передачу «{recipient.displayName}»</Button></form>
+      </details>}
       {selected.managed ? <p>Назначения меняет команда организатора.</p> : review.trip.attributionEditor
         ? <AttributionEditor key={review.trip.attributionEditor.version + selected.id} trip={review.trip} profiles={profiles} filters={link(page).split("?")[1]} /> : <p>Связанный анонс не найден.</p>}
     </section> : null}

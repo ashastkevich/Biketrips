@@ -6,6 +6,7 @@ import type {
   AdminOrganizerClaimRequest,
   ClaimStatus,
   ClubAuditEvent,
+  SourceSyncMode,
   ClubInvitationInput,
   ClubInvitationPreview,
   InvitationPreview,
@@ -302,8 +303,8 @@ export async function withdrawTripReview(tripId: string): Promise<TripDetail> {
   return client.withdrawTripReview(tripId);
 }
 
-export async function takeOverTrip(tripId: string): Promise<TripDetail> {
-  return (await createClient({ requireUserSession: true })).takeOverTrip(tripId);
+export async function takeOverTrip(tripId: string, organizerId: string): Promise<TripDetail> {
+  return (await createClient({ requireUserSession: true })).takeOverTrip(tripId, organizerId);
 }
 
 export async function previewTripSourceRevision(tripId: string) {
@@ -314,8 +315,8 @@ export async function previewTripSourceRevision(tripId: string) {
   }
 }
 
-export async function reviewTripSourceRevision(tripId: string, apply: boolean, version: string): Promise<void> {
-  await (await createClient({ requireUserSession: true })).reviewTripSourceRevision(tripId, apply, version);
+export async function reviewTripSourceRevision(tripId: string, apply: boolean, version: string, groups?: string[]): Promise<void> {
+  await (await createClient({ requireUserSession: true })).reviewTripSourceRevision(tripId, apply, version, groups);
 }
 
 export async function getImportRegistry() {
@@ -438,6 +439,18 @@ export async function updateClub(id: string, input: Omit<Partial<CreateClubInput
   return (await createClient({ requireUserSession: true })).updateClub(id, input);
 }
 
+export async function setChannelImport(id: string, sourceId: string, enabled: boolean, revision: number) {
+  return (await createClient({ requireUserSession: true })).setChannelImport(id, sourceId, enabled, revision);
+}
+
+export async function setClubTripSync(id: string, tripId: string, mode: SourceSyncMode, previous: SourceSyncMode) {
+  return (await createClient({ requireUserSession: true })).setClubTripSync(id, tripId, mode, previous);
+}
+
+export async function getClubImportOverview(id: string) {
+  return (await createClient({ requireUserSession: true })).getClubImportOverview(id);
+}
+
 export async function getClubTrips(id: string): Promise<TripSummary[]> {
   return (await createClient({ requireUserSession: true })).listClubTrips(id);
 }
@@ -510,6 +523,14 @@ export async function getMyClaimRequests(): Promise<OrganizerClaimRequest[]> {
 
 export async function createClaimRequest(id: string, comment?: string): Promise<OrganizerClaimRequest> {
   return (await createClient({ requireUserSession: true })).createClaimRequest(id, comment);
+}
+
+export async function issueClubCode(id: string) {
+  return (await createClient({ requireUserSession: true })).issueClubCode(id);
+}
+
+export async function verifyClubCode(id: string) {
+  return (await createClient({ requireUserSession: true })).verifyClubCode(id);
 }
 
 export async function verifyTelegramClaim(id: string, handle?: string): Promise<OrganizerClaimVerification> {

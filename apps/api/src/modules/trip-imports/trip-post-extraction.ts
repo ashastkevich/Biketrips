@@ -377,7 +377,7 @@ const optionalTripFields = [
   "asphaltPercent",
 ] as const satisfies readonly (keyof ImportedTripDraft)[];
 
-export function buildTripDraft(post: TelegramChannelPost, trip: ExtractedTrip): DraftCheck {
+export function buildTripDraft(post: Pick<TelegramChannelPost, "text" | "url" | "postedAt">, trip: ExtractedTrip): DraftCheck {
   const warnings: string[] = [];
 
   const startAt = combineMoscowDateTime(trip.startDate, trip.startTime);

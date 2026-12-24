@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Patch, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { OrganizerProfile } from "@biketrips/domain";
 
@@ -6,6 +6,7 @@ import type { OrganizerEntity } from "../../infrastructure/database/entities/org
 import { JwtAuthGuard } from "../auth/jwt-auth.guard.js";
 import { UpdateOrganizerProfileDto } from "./dto/update-organizer-profile.dto.js";
 import { serializeOrganizerProfile } from "./organizers.serializer.js";
+import { ClubActivityDto } from "./club-activity.js";
 import { OrganizersService } from "./organizers.service.js";
 
 // Organizer profiles appear when a user creates their first trip, so there is no create endpoint.
@@ -13,6 +14,12 @@ import { OrganizersService } from "./organizers.service.js";
 @Controller("organizers")
 export class OrganizersController {
   constructor(@Inject(OrganizersService) private readonly organizersService: OrganizersService) {}
+
+  @Post("activity")
+  @HttpCode(204)
+  async activity(@Body() event: ClubActivityDto) {
+    await this.organizersService.recordActivity(event);
+  }
 
   @Get("me")
   @UseGuards(JwtAuthGuard)

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import type { ImportRunResult, ImportSourceSummary, ManualAttributionInput, SourceRevisionPreview, OrganizerResolution } from "@biketrips/domain";
 import { matchRide, type ExistingRide } from "./duplicate-match.js";
@@ -18,9 +19,13 @@ import { TripLeaderEntity } from "../../infrastructure/database/entities/trip-le
 import { AuditService } from "../audit/audit.service.js";
 import { snapshotTripKeyFields } from "../notifications/trip-key-changes.js";
 import { NotificationsService } from "../notifications/notifications.service.js";
+import { transferClubImports } from "../organizers/club-import-transfer.js";
 import { refreshImportedLeaders } from "../organizers/imported-leader-snapshot.js";
 import { ImportedOrganizerResolverService } from "../organizers/imported-organizer-resolver.service.js";
+import { compareImportGroups, importGroups } from "../trips/import-field-groups.js";
 import { TripsService, type ImportedTripFields, type ImportedTripTarget } from "../trips/trips.service.js";
+import { legacyProposal, snapshot, toImportedTripFields } from "./import-snapshot.js";
+export { toImportedTripFields } from "./import-snapshot.js";
 import { readPostAttribution } from "./attribution-editor.js";
 import type { TelegramChannelPost } from "./telegram-channel-preview.js";
 import { TripImportGateway } from "./trip-import.gateway.js";
@@ -70,6 +75,10 @@ export class TripImportsService {
     private readonly dataSource: DataSource,
   ) {}
 
+  async reconcileClubImports() {
+    return this.dataSource.transaction(manager => transferClubImports(manager, {}));
+  }
+
   async runEnabledSources(defaultIntervalMs: number): Promise<ImportRunResult> {
     const sources = await this.sourcesRepository.find({ where: { enabled: true } });
     const total = emptyResult();
@@ -114,9 +123,22 @@ export class TripImportsService {
       const result = emptyResult();
       try {
         const posts = await this.gateway.fetchPosts(source.handle, postsPerRun);
+        // Take one settings snapshot per channel run. Already linked trips keep their own sync modes.
+        const [settings] = source.attributionMode === "own_club" && source.defaultOrganizerId
+          ? await this.dataSource.query(`
+              SELECT cfg.publication_mode, (
+                SELECT max(created_at) FROM audit_events WHERE organizer_id = cfg.club_id
+                  AND target_id = cfg.source_id::text AND action = 'import.channel_enabled'
+              ) AS resumed_at FROM club_import_settings cfg
+              JOIN club_import_channels ch USING (source_id, club_id)
+              WHERE cfg.source_id = $1 AND cfg.club_id = $2 AND ch.decision = 'eligible'
+            `, [source.id, source.defaultOrganizerId])
+          : [];
         // Oldest first, so a cancellation edit is applied after the trip it cancels exists.
         for (const post of [...posts].sort((a, b) => a.messageId - b.messageId)) {
-          result[await this.importPost(source, post)] += 1;
+          const skipNew = settings?.publication_mode === "manual" ||
+            Boolean(settings?.resumed_at && new Date(post.postedAt) < settings.resumed_at);
+          result[await this.importPost(source, post, skipNew)] += 1;
         }
         source.lastError = null;
       } catch (error) {
@@ -190,6 +212,7 @@ export class TripImportsService {
   private async importPost(
     source: ImportSourceEntity,
     post: TelegramChannelPost,
+    skipNew: boolean,
   ): Promise<PostOutcome> {
     const textHash = hashText(post.text);
     const record =
@@ -219,12 +242,16 @@ export class TripImportsService {
       coverUrl: post.coverUrl,
     });
 
+    if (skipNew && !record.tripId && !record.matchInfo) {
+      return this.finish(record, textHash, { status: "skipped", skipReason: "Клуб публикует поездки самостоятельно" });
+    }
+
     if (record.secondary && record.tripId) {
       return this.finish(record, textHash, { status: "imported", skipReason: "Репост изменился · сверьте с первоисточником" }, "updated");
     }
 
-    // A new edit supersedes any earlier proposal, even when extraction fails.
-    if (record.tripId) {
+    // A stale cancellation must not remain actionable. Keep unresolved fields if extraction fails.
+    if (record.tripId && record.sourceRevision?.kind !== "trip") {
       record.sourceRevision = null;
       record.sourceRevisionReceivedAt = null;
     }
@@ -238,7 +265,9 @@ export class TripImportsService {
 
     let extraction: PostExtraction | null;
     try {
-      extraction = (await this.gateway.extract(post)).extraction;
+      const response = await this.gateway.extract(post);
+      extraction = response.extraction;
+      if (extraction && response.model) extraction = Object.assign({}, extraction, { model: response.model });
     } catch (error) {
       // The hash is left as it was, so the post is retried on the next run.
       return this.finish(record, record.textHash ?? "", {
@@ -253,6 +282,10 @@ export class TripImportsService {
       });
     }
 
+    if (record.tripId) {
+      record.sourceRevision = null;
+      record.sourceRevisionReceivedAt = null;
+    }
     record.kind = extraction.kind;
     record.extraction = extraction as unknown as Record<string, unknown>;
     record.extractedAt = new Date();
@@ -317,9 +350,96 @@ export class TripImportsService {
       record.tripId = winner.id;
       return this.finish(record, textHash, { status: "imported", skipReason: null }, "unchanged");
     }
+    record.sourceSnapshot = snapshot(fields, record, textHash);
     await this.attachCover(trip.id, post.coverUrl);
     record.tripId = trip.id;
     return this.finish(record, textHash, { status: "imported", skipReason: null }, "created");
+  }
+
+  private async policy(manager: EntityManager, trip: TripEntity) {
+    if (manager.queryRunner?.isTransactionActive) {
+      await manager.query("SELECT id FROM import_sources WHERE id = $1 FOR SHARE", [trip.importSourceId]);
+      await manager.query("SELECT revision FROM club_import_settings WHERE club_id = $1 AND source_id = $2 FOR SHARE",
+        [trip.organizerId, trip.importSourceId]);
+    }
+    const [policy] = await manager.query(
+      "SELECT revision, publication_mode, evidence, can_merge FROM club_import_assessment WHERE trip_id = $1 AND source_id = $2",
+      [trip.id, trip.importSourceId],
+    );
+    return policy;
+  }
+
+  private async syncManagedPost(
+    record: ImportedPostEntity, textHash: string, post: TelegramChannelPost,
+    extraction: PostExtraction, fields: ImportedTripFields,
+  ): Promise<PostOutcome> {
+    const result = await this.dataSource.transaction(async manager => {
+      const current = await manager.getRepository(ImportedPostEntity).createQueryBuilder("post")
+        .innerJoinAndSelect("post.trip", "trip")
+        .leftJoinAndSelect("trip.routeFiles", "routeFiles")
+        .where("post.id = :id AND post.tripId = :tripId AND NOT post.secondary", { id: record.id, tripId: record.tripId })
+        .setLock("pessimistic_write", undefined, ["post", "trip"]).getOne();
+      if (!current?.trip || current.textHash !== record.textHash || current.trip.managementMode !== "organizer") {
+        throw new ConflictException("Связь анонса с поездкой изменилась");
+      }
+      const trip = current.trip;
+      const before = snapshotTripKeyFields(trip);
+      const next = snapshot(fields, record, textHash);
+      const previous = current.sourceSnapshot;
+      const assessment = await this.policy(manager, trip);
+      const candidate = extraction.trip!;
+      const check = buildTripDraft(post, candidate);
+      const priorTrip = current.extraction?.trip as { attribution?: unknown } | undefined;
+      const canSync = trip.sourceSyncMode === "automatic" && assessment?.can_merge && previous &&
+        !post.forwardedFrom && current.url === post.url && extraction.confidence === "high" &&
+        candidate.attribution.sourceUsage === "own_announcement" && !check.warnings.length &&
+        isDeepStrictEqual(previous.attribution ?? priorTrip?.attribution, candidate.attribution) &&
+        !extraction.notes && !candidate.isPaid && !candidate.endDate;
+      const applied: string[] = [];
+      let review = true;
+      if (canSync && previous) {
+        const baseline = this.tripsService.mapImportedFields(deserializeSourceRevision(previous));
+        const incoming = this.tripsService.mapImportedFields(fields);
+        const changes = compareImportGroups(trip, incoming, baseline, true);
+        const merged: Record<string, unknown> = { ...next };
+        const pending = new Set<string>();
+        // Keep the entire old group as the comparison base until a decision is made.
+        // The raw description can repeat a disputed time, location or registration link.
+        const groups = [...new Set(changes.map(change => change.group))].filter(group => group !== "description");
+        if (changes.some(change => change.group === "description")) groups.push("description");
+        for (const group of groups) {
+          const members = changes.filter(change => change.group === group);
+          const patch = Object.fromEntries(members.map(change => [change.field, change.value]));
+          if (group === "registration" || (group === "description" && pending.size) ||
+              members.some(change => change.conflict || change.clearsValue) ||
+              !this.tripsService.validImportedCard({ ...trip, ...patch })) {
+            pending.add(group);
+            for (const field of importGroups[group as keyof typeof importGroups]) merged[field] = previous[field];
+          } else {
+            Object.assign(trip, patch);
+            applied.push(...Object.keys(patch));
+          }
+        }
+        review = pending.size > 0;
+        current.sourceSnapshot = merged;
+        if (applied.length) await manager.save(TripEntity, trip);
+        await AuditService.record(manager, {
+          actorUserId: null, organizerId: trip.organizerId, tripId: trip.id, action: "import.auto_updated",
+          targetType: "imported_post", targetId: current.id,
+          metadata: { changedFields: applied, requiresManualReview: review },
+        });
+      }
+      Object.assign(current, {
+        text: post.text, textHash, extraction: record.extraction, extractedAt: record.extractedAt,
+        kind: record.kind, coverUrl: record.coverUrl, forwardedFrom: record.forwardedFrom,
+        status: "imported", skipReason: review ? "Новая версия источника ожидает проверки" : null,
+        sourceRevision: review ? next : null, sourceRevisionReceivedAt: review ? new Date() : null,
+      });
+      await manager.save(ImportedPostEntity, current);
+      return { changed: applied.length > 0, trip, before };
+    });
+    if (result.changed) await this.safelyNotify(() => this.notificationsService.enqueueTripKeyChanges(result.trip, result.before));
+    return result.changed ? "updated" : "unchanged";
   }
 
   /** The post behind an imported trip was edited: cancel it or pass the changes on. */
@@ -358,8 +478,11 @@ export class TripImportsService {
 
     // Comparing a managed trip must not create organizers from an unaccepted edit.
     const current = await this.tripsService.getBySlugOrId(tripId);
+    if (current.managementMode === "organizer" && current.sourceSyncMode === "automatic") {
+      return this.syncManagedPost(record, textHash, post, extraction, fields);
+    }
     if (current.managementMode === "organizer" || current.sourceSyncMode === "compare") {
-      this.setSourceRevision(record, serializeSourceRevision(fields));
+      this.setSourceRevision(record, snapshot(fields, record, textHash));
       return this.finish(record, textHash, { status: "imported", skipReason: "Новая версия источника ожидает проверки" }, "unchanged");
     }
     const check = buildTripDraft(post, extraction.trip!);
@@ -379,8 +502,9 @@ export class TripImportsService {
       this.importTarget(source, resolution, buildModerationNote(source, extraction, check)),
     );
     if (outcome === "locked") {
-      this.setSourceRevision(record, serializeSourceRevision(fields));
+      this.setSourceRevision(record, snapshot(fields, record, textHash));
     } else if (outcome !== "ignored") {
+      record.sourceSnapshot = snapshot(fields, record, textHash);
       record.organizerResolution = resolution as unknown as Record<string, unknown>;
       record.attributionStatus = resolution.status;
     }
@@ -586,27 +710,39 @@ export class TripImportsService {
     return result;
   }
 
-  private preview(post: ImportedPostEntity, trip: TripEntity): SourceRevisionPreview {
-    const revision = post.sourceRevision!;
+  private async preview(post: ImportedPostEntity, trip: TripEntity, manager: EntityManager): Promise<SourceRevisionPreview> {
+    const policy = await this.policy(manager, trip);
+    const restore = !post.sourceRevision && Boolean(post.sourceSnapshot);
+    const revision = post.sourceRevision ?? post.sourceSnapshot ?? legacyProposal(post);
+    if (!revision || (!post.sourceRevision && (trip.managementMode !== "organizer" || trip.status !== "published"))) {
+      throw new NotFoundException("Нет версии для сравнения");
+    }
     const kind = revision.kind === "trip" || revision.kind === "cancellation" ? revision.kind : "unrecognized";
     const fields = kind === "trip" ? deserializeSourceRevision(revision) : null;
-    const changes = fields ? this.tripsService.previewManagedSourceChanges(trip, fields) : [];
-    const version = hashText(JSON.stringify([post.id, post.sourceRevisionReceivedAt, revision, trip.updatedAt,
+    const baseline = !restore && post.sourceSnapshot ? deserializeSourceRevision(post.sourceSnapshot) : undefined;
+    const changes = fields ? this.tripsService.previewManagedSourceChanges(trip, fields, baseline) : [];
+    if (restore && !changes.length) throw new NotFoundException("Нет ручных изменений");
+    const version = hashText(JSON.stringify([policy, restore, post.textHash, post.sourceSnapshot, post.updatedAt, post.id, post.sourceRevisionReceivedAt, revision, post.status, trip.sourceSyncMode, trip.updatedAt,
       trip.status, trip.managementMode, trip.organizerId, changes]));
     const active = ["published", "pending_review"].includes(trip.status) && trip.startAt.getTime() > Date.now();
-    const canApply = trip.sourceSyncMode === "compare" && active && (kind === "cancellation" ||
+    const comparable = trip.sourceSyncMode === "compare" || (trip.managementMode === "organizer" && trip.sourceSyncMode === "automatic");
+    const moderation = trip.moderationStatus === "pending_review" || trip.pendingRevision || trip.pendingCoverStorageKey;
+    const canApply = comparable && active && post.status !== "error" && !moderation && (kind === "cancellation" ||
       (!!fields && fields.startAt.getTime() > Date.now() && changes.length > 0));
-    return { version, kind, changes, canApply };
+    return { version, kind, changes, canApply, restore,
+      blocked: post.status === "error" ? "extraction" as const :
+        moderation ? "moderation" as const : undefined,
+    };
   }
 
   async previewSourceRevision(id: string, actor: { id: string; role: "user" | "admin" }) {
     await this.tripsService.assertCanReviewSourceRevision(id, actor);
     const post = await this.postsRepository.createQueryBuilder("post")
       .innerJoinAndSelect("post.trip", "trip")
-      .where("post.tripId = :id AND post.secondary = false AND post.sourceRevision IS NOT NULL", { id })
-      .orderBy("post.sourceRevisionReceivedAt", "DESC").addOrderBy("post.id", "DESC").getOne();
+      .where("post.tripId = :id AND post.secondary = false", { id })
+      .orderBy("post.sourceRevisionReceivedAt", "DESC", "NULLS LAST").addOrderBy("post.id", "DESC").getOne();
     if (!post?.trip) throw new NotFoundException("Изменения уже обработаны");
-    return this.preview(post, post.trip);
+    return this.preview(post, post.trip, this.dataSource.manager);
   }
 
   async reviewSourceRevision(
@@ -614,24 +750,44 @@ export class TripImportsService {
     apply: boolean,
     actor: { id: string; role: "user" | "admin" },
     version: string,
+    groups?: string[],
   ) {
     const result = await this.dataSource.transaction(async (manager) => {
       const post = await manager.getRepository(ImportedPostEntity).createQueryBuilder("post")
         .innerJoinAndSelect("post.trip", "trip")
         .leftJoinAndSelect("trip.routeFiles", "routeFiles")
-        .where("post.tripId = :id AND post.secondary = false AND post.sourceRevision IS NOT NULL", { id })
-        .orderBy("post.sourceRevisionReceivedAt", "DESC").addOrderBy("post.id", "DESC")
+        .where("post.tripId = :id AND post.secondary = false", { id })
+        .orderBy("post.sourceRevisionReceivedAt", "DESC", "NULLS LAST").addOrderBy("post.id", "DESC")
         .setLock("pessimistic_write", undefined, ["post", "trip"])
         .getOne();
-      if (!post?.tripId || !post.sourceRevision || !post.trip) throw new NotFoundException("Source revision not found");
+      if (!post?.tripId || !post.trip) throw new NotFoundException("Source revision not found");
       await this.tripsService.assertCanReviewSourceRevision(post.tripId, actor);
-      const preview = this.preview(post, post.trip);
+      const preview = await this.preview(post, post.trip, manager);
+      const revision = post.sourceRevision ?? post.sourceSnapshot ?? legacyProposal(post);
+      if (!revision || (preview.restore && (!apply || !groups?.length))) {
+        throw new BadRequestException("Выберите поля для восстановления");
+      }
       if (preview.version !== version) throw new ConflictException("Данные изменились. Сравните новую версию ещё раз.");
+      if (preview.blocked) throw new ConflictException("Дождитесь проверки анонса или решения модератора");
+      const available = new Set(preview.changes.map(change => change.group));
+      if (apply && preview.kind === "trip" && groups && (!groups.length || groups.some(group => !available.has(group)))) {
+        throw new BadRequestException("Выберите изменения из текущего анонса");
+      }
+      const selected = preview.changes.filter(change => apply && (groups ? groups.includes(change.group) : change.group !== "registration"));
+      if (selected.some(change => change.group === "registration") && actor.role !== "admin") {
+        const [membership] = await manager.query(
+          "SELECT role FROM organizer_memberships WHERE user_id = $1 AND organizer_id = $2 AND status = 'active' FOR SHARE",
+          [actor.id, post.trip.organizerId],
+        );
+        if (!membership || !["owner", "admin"].includes(membership.role)) {
+          throw new ForbiddenException("Ссылку подтверждает владелец или администратор клуба");
+        }
+      }
       const before = snapshotTripKeyFields(post.trip);
       let updated: TripEntity | undefined;
+      if (apply && preview.kind === "trip" && !selected.length) throw new BadRequestException("Выберите поля для обновления");
       if (apply && !preview.canApply) throw new BadRequestException("Эту версию нельзя применить автоматически");
       if (apply) {
-        const revision = post.sourceRevision;
         if (revision.kind === "cancellation") {
           updated = await this.tripsService.transition(post.tripId, "cancelled", actor, manager);
         } else if (revision.kind === "trip") {
@@ -640,10 +796,20 @@ export class TripImportsService {
             deserializeSourceRevision(revision),
             actor,
             manager,
+            selected.map(change => change.field),
           );
         } else {
           throw new BadRequestException("This source revision cannot be applied automatically");
         }
+      }
+      // Dismissed groups keep their local values until the source actually changes them again.
+      if (revision.kind === "trip") {
+        // The difference between the accepted base and the card is the durable manual override.
+        post.sourceSnapshot = {
+          ...revision,
+          // Reviewing ride details does not approve an attribution change.
+          attribution: post.sourceSnapshot?.attribution ?? revision.attribution,
+        };
       }
       post.sourceRevision = null;
       post.sourceRevisionReceivedAt = null;
@@ -656,7 +822,7 @@ export class TripImportsService {
         action: apply ? "import.source_revision_applied" : "import.source_revision_dismissed",
         targetType: "imported_post",
         targetId: post.id,
-        metadata: { version, kind: preview.kind, fields: preview.changes.map(change => change.field) },
+        metadata: { method: preview.restore ? "restore" : preview.kind, changedFields: selected.map(change => change.field) },
       });
       return { tripId: post.tripId, organizerId: post.trip.organizerId, updated, before };
     });
@@ -786,6 +952,7 @@ export class TripImportsService {
     post.tripId = target;
     post.candidateTripId = null;
     post.secondary = decision === "copy";
+    if (!post.secondary) post.sourceSnapshot = snapshot(fields, post, post.textHash);
     if (decision === "separate") {
       const saved = await this.tripsService.createImported(fields, this.importTarget(source, resolution, "Отдельная поездка"), manager);
       post.tripId = saved.id;
@@ -836,7 +1003,20 @@ export class TripImportsService {
     outcome?: PostOutcome,
   ): Promise<PostOutcome> {
     Object.assign(record, state, { textHash });
-    await this.postsRepository.save(record);
+    if (record.tripId && record.updatedAt) {
+      // Extraction can take seconds. Never resurrect a decision made while it ran.
+      await this.dataSource.transaction(async manager => {
+        const current = await manager.findOne(ImportedPostEntity, {
+          where: { id: record.id }, lock: { mode: "pessimistic_write" },
+        });
+        if (!current || current.updatedAt.getTime() !== record.updatedAt.getTime()) {
+          throw new ConflictException("Анонс уже изменился. Повторите импорт");
+        }
+        await manager.save(ImportedPostEntity, record);
+      });
+    } else {
+      await this.postsRepository.save(record);
+    }
     if (outcome) return outcome;
     return state.status === "error" ? "errors" : state.status === "skipped" ? "skipped" : "updated";
   }
@@ -878,34 +1058,6 @@ function isUniqueViolation(error: unknown): boolean {
     "code" in error &&
     (error as { code?: string }).code === "23505"
   );
-}
-
-export function toImportedTripFields({ draft, missingRequired }: DraftCheck): ImportedTripFields | null {
-  if (missingRequired.length > 0 || !draft.startAt || !draft.startLocationName) return null;
-  return {
-    title: draft.title,
-    description: draft.description,
-    startAt: new Date(draft.startAt),
-    startLocationName: draft.startLocationName,
-    startLat: draft.startLat,
-    startLng: draft.startLng,
-    distanceKm: draft.distanceKm !== null && draft.distanceKm >= 1 ? draft.distanceKm : null,
-    paceMin: positiveOrNull(draft.paceMin),
-    paceMax: positiveOrNull(draft.paceMax),
-    difficulty: draft.difficulty,
-    asphaltPercent: draft.asphaltPercent,
-    unpavedPercent: draft.unpavedPercent,
-    unpavedSurfaceDetails: draft.unpavedSurfaceDetails,
-    routeDescription: draft.routeDescription,
-    equipmentRequirements: draft.equipmentRequirements,
-    rules: draft.rules,
-    sourceUrl: draft.sourceUrl,
-    externalRegistrationUrl: draft.externalRegistrationUrl,
-  };
-}
-
-function positiveOrNull(value: number | null): number | null {
-  return value !== null && value >= 1 ? value : null;
 }
 
 /** What the moderator should double-check, shown in the moderation queue. */

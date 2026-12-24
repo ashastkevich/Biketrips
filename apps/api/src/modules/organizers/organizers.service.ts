@@ -6,6 +6,7 @@ import { ImportSourceEntity } from "../../infrastructure/database/entities/impor
 import { OrganizerExternalIdentityEntity } from "../../infrastructure/database/entities/organizer-external-identity.entity.js";
 import { OrganizerEntity } from "../../infrastructure/database/entities/organizer.entity.js";
 import { TripEntity } from "../../infrastructure/database/entities/trip.entity.js";
+import { clubActivitySummary, recordClubActivity, type ClubActivityDto } from "./club-activity.js";
 import type { OrganizerProfileTrips } from "./organizers.serializer.js";
 
 const pastTripsLimit = 6;
@@ -30,6 +31,10 @@ export class OrganizersService {
     return organizer;
   }
 
+  async recordActivity(event: ClubActivityDto) {
+    await recordClubActivity(this.organizersRepository.manager, event);
+  }
+
   async claimOptions(organizer: OrganizerEntity) {
     const manager = this.organizersRepository.manager;
     const organizerId = organizer.id;
@@ -37,11 +42,12 @@ export class OrganizersService {
       (organizer.kind === "club" && await manager.exists(ImportSourceEntity, { where: { fallbackOrganizerId: organizerId } }))) {
       return { isClaimable: false, accessUnavailable: true, canVerifyTelegram: false };
     }
-    if (organizer.isClaimed) return { canVerifyTelegram: false };
+    const activity = organizer.kind === "club" ? await clubActivitySummary(manager, organizerId) : undefined;
+    if (organizer.isClaimed) return { canVerifyTelegram: false, activity };
     if (organizer.kind === "person") return { canVerifyTelegram: true };
     const canVerifyTelegram = await manager.exists(ImportSourceEntity, { where: { organizerId } }) ||
       await manager.exists(OrganizerExternalIdentityEntity, { where: { organizerId, provider: "telegram_channel" } });
-    return { canVerifyTelegram };
+    return { canVerifyTelegram, activity };
   }
 
   async getByUserId(userId: string): Promise<OrganizerEntity> {

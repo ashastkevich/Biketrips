@@ -36,6 +36,7 @@ const allowedMetadataKeys = new Set([
   "revokedInvitations",
   "role",
   "sourceSyncMode",
+  "previousSourceSyncMode",
   "targetKind",
 ]);
 

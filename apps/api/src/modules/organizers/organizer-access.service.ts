@@ -22,6 +22,7 @@ export interface TripAccess {
   canManageParticipants: boolean;
   canManageLeaders: boolean;
   canExportParticipants: boolean;
+  canTakeOver?: boolean;
 }
 
 export interface TripAccessSubject {

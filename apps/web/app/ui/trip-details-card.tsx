@@ -10,6 +10,7 @@ import {
   unpavedSurfaceDetailLabels,
 } from "../lib/labels";
 import { getOrganizerHref } from "../lib/organizer-links";
+import { ClubActivity } from "./club-activity";
 import { FormattedText } from "./formatted-text";
 import { DEFAULT_TRIP_TIME_ZONE } from "../lib/trip-time";
 import { tripHeroImageSizes } from "./trip-hero-image";
@@ -88,6 +89,7 @@ function TripSource({ trip }: { trip: TripDetail }) {
       </span>
       {trip.sourceUrl ? (
         <a
+          data-club-activity="source"
           className={styles.sourcePost}
           href={trip.sourceUrl}
           target="_blank"
@@ -151,6 +153,9 @@ export const TripDetailsCard = forwardRef<HTMLElement, TripDetailsCardProps>(
         ref={ref}
         tabIndex={tabIndex}
       >
+        {trip.organizer?.kind === "club" && trip.status === "published" ? (
+          <ClubActivity key={trip.id} kind="view" targetId={trip.id} />
+        ) : null}
         {overlay}
 
         <div className={joinClassNames(styles.hero, fitCover ? styles.heroFit : undefined)}>

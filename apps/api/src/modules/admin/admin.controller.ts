@@ -89,13 +89,17 @@ export class AdminController {
   @Get("import-registry/:id")
   @UseGuards(JwtAuthGuard, AdminGuard)
   @ApiBearerAuth()
-  async registryReview(@Param("id", ParseUUIDPipe) id: string): Promise<RegistryReview> {
-    const trip = await this.tripsService.getBySlugOrId(id);
+  async registryReview(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Req() request: { user: { id: string; role: "admin" } },
+  ): Promise<RegistryReview> {
+    const { trip, access } = await this.tripsService.getVisibleBySlugOrId(id, request.user);
     if (trip.source !== "telegram_import") throw new NotFoundException();
     const post = pickEditorPost(trip) ?? trip.importedPosts?.find(post => !post.secondary);
     const reasons = post?.organizerResolution?.reasons;
     return {
       trip: serializeTripDetail(trip, {
+        viewerCapabilities: access,
         includeImportSource: true,
         attributionEditor: trip.managementMode === "platform" ? await this.buildAttributionEditor(trip, true) : null,
       }),

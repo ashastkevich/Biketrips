@@ -34,6 +34,31 @@ function telegramFetch(options: {
 }
 
 describe("TelegramClaimGateway", () => {
+  it.each([
+    ["club_channel", "", "BT-123456789ABC", true],
+    ["other_channel", "", "BT-123456789ABC", false],
+    ["club_channel", '<a class="tgme_widget_message_forwarded_from_name">Other</a>', "BT-123456789ABC", false],
+    ["club_channel", "", "BT-123456789ABCD", false],
+  ] as const)("checks only the channel's own code (%s, %s, %s)", async (handle, forwarded, text, valid) => {
+    process.env.TELEGRAM_BOT_TOKEN = "999:test";
+    const fetcher = vi.fn(async (url: string) => url.endsWith("/getChat")
+      ? Response.json({ ok: true, result: { id: -1001, type: "channel", username: "club_channel" } })
+      : new Response(`<div class="tgme_widget_message" data-post="${handle}/1">${forwarded}
+          <div class="tgme_widget_message_text">${text}</div>
+          <a class="tgme_widget_message_date"><time datetime="2026-12-24T10:00:00Z"></time></a></div>`));
+    const result = new TelegramClaimGateway(fetcher as typeof fetch).checkPublicCode("club_channel", "-1001", "BT-123456789ABC");
+    if (valid) await expect(result).resolves.toBe("post");
+    else await expect(result).rejects.toMatchObject({ status: 400 });
+    expect(fetcher.mock.calls.some(([url]) => url.endsWith("/getChatMember"))).toBe(false);
+  });
+
+  it("rejects a reassigned handle even when the description contains the code", async () => {
+    process.env.TELEGRAM_BOT_TOKEN = "999:test";
+    const gateway = new TelegramClaimGateway(async () => Response.json({
+      ok: true, result: { id: -1002, type: "channel", username: "club_channel", description: "BT-123456789ABC" },
+    }));
+    await expect(gateway.checkPublicCode("club_channel", "-1001", "BT-123456789ABC")).rejects.toMatchObject({ status: 403 });
+  });
   it("falls back to global fetch when Nest supplies no optional HTTP client", async () => {
     process.env.TELEGRAM_BOT_TOKEN = "999:secret-token";
     const { fetcher, requests } = telegramFetch({});

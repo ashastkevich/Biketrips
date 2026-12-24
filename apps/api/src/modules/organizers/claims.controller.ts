@@ -41,6 +41,16 @@ export class OrganizerClaimsController {
     return this.claims.create(id, request.user, dto.comment);
   }
 
+  @Post(":id/claim-requests/code")
+  issueCode(@Param("id", ParseUUIDPipe) id: string, @Req() request: { user: OrganizerAccessActor }) {
+    return this.claims.issueClubCode(id, request.user);
+  }
+
+  @Post(":id/claim-requests/code/verify")
+  verifyCode(@Param("id", ParseUUIDPipe) id: string, @Req() request: { user: OrganizerAccessActor }) {
+    return this.claims.verifyClubCode(id, request.user);
+  }
+
   @Post(":id/claim-requests/telegram/verify")
   verify(
     @Param("id", new ParseUUIDPipe()) id: string,

@@ -461,6 +461,34 @@ export interface TripOrganizer {
   telegramUsername?: string | null;
 }
 
+export const clubActivityKinds = ["view", "registration", "source", "offer"] as const;
+export type ClubActivityKind = (typeof clubActivityKinds)[number];
+
+export type ClubImportDecision = "managed" | "protected" | "review" | "duplicate" | "inactive" | "paused"
+  | "other_source" | "unverified" | "attribution" | "repost" | "unknown" | "eligible";
+
+export interface ClubImportOverview {
+  trips: Array<{ tripId: string; decision: ClubImportDecision; mode: SourceSyncMode; canSync: boolean; hasRevision: boolean;
+    canTransfer: boolean; canAutoPublish: boolean; reviewReason: ClubImportDecision | "missing_snapshot" | "not_connected" | null }>;
+  channels: Array<{
+    configurableSourceId: string | null;
+    publicationMode: "auto" | "review" | "manual" | null;
+    revision: number | null;
+    handle: string;
+    verified: boolean;
+    state: "paused" | "scheduler_disabled" | "error" | "waiting" | "running" | "unlinked";
+    lastRunAt: string | null;
+  }>;
+  activity?: ClubActivitySummary;
+}
+
+export interface ClubActivitySummary {
+  since: string;
+  published: number;
+  views: number;
+  registrationClicks: number;
+}
+
 export const organizerBioMaxLength = 500;
 
 /**
@@ -482,6 +510,7 @@ export interface OrganizerProfile {
   isClaimable: boolean;
   accessUnavailable?: boolean;
   canVerifyTelegram?: boolean;
+  activity?: ClubActivitySummary;
   organizingSince: string;
   completedTripsCount: number;
   upcomingTrips: TripSummary[];
@@ -498,6 +527,7 @@ export interface TripViewerCapabilities {
   canManageParticipants: boolean;
   canManageLeaders: boolean;
   canExportParticipants: boolean;
+  canTakeOver?: boolean;
 }
 
 /**
@@ -588,9 +618,11 @@ export interface ManualAttributionInput {
 }
 
 export interface SourceRevisionPreview {
+  restore?: boolean;
+  blocked?: "extraction" | "moderation";
   version: string;
   kind: "trip" | "cancellation" | "unrecognized";
-  changes: { field: string; label: string; before: string | null; after: string | null }[];
+  changes: { field: string; group: string; conflict: boolean; clearsValue: boolean; label: string; before: string | null; after: string | null }[];
   canApply: boolean;
 }
 

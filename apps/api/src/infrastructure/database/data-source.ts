@@ -55,9 +55,13 @@ import { AddOrganizerMergeTarget1740100000000 } from "./migrations/1740100000000
 import { AddSensitiveActionTokens1740200000000 } from "./migrations/1740200000000-AddSensitiveActionTokens.js";
 import { AddImportSourceFallbackOrganizer1740300000000 } from "./migrations/1740300000000-AddImportSourceFallbackOrganizer.js";
 import { BackfillImportOrganizerChain1740400000000 } from "./migrations/1740400000000-BackfillImportOrganizerChain.js";
-import { ImportSchedule1740700000000 } from "./migrations/1740700000000-ImportSchedule.js";
-import { ImportOrigins1740600000000 } from "./migrations/1740600000000-ImportOrigins.js";
 import { ReplaceChannelOrganizerWithChain1740500000000 } from "./migrations/1740500000000-ReplaceChannelOrganizerWithChain.js";
+import { ImportOrigins1740600000000 } from "./migrations/1740600000000-ImportOrigins.js";
+import { ImportSchedule1740700000000 } from "./migrations/1740700000000-ImportSchedule.js";
+import { ClubActivity1740800000000 } from "./migrations/1740800000000-ClubActivity.js";
+import { ImportSnapshots1740850000000 } from "./migrations/1740850000000-ImportSnapshots.js";
+import { ClubClaimCodes1741000000000 } from "./migrations/1741000000000-ClubClaimCodes.js";
+import { ClubImportPolicy1740900000000 } from "./migrations/1740900000000-ClubImportPolicy.js";
 
 export const appDataSource = new DataSource({
   type: "postgres",
@@ -121,6 +125,10 @@ export const appDataSource = new DataSource({
     ReplaceChannelOrganizerWithChain1740500000000,
     ImportOrigins1740600000000,
     ImportSchedule1740700000000,
+    ClubActivity1740800000000,
+    ImportSnapshots1740850000000,
+    ClubImportPolicy1740900000000,
+    ClubClaimCodes1741000000000,
   ],
   synchronize: false,
 });

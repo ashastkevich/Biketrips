@@ -10,7 +10,6 @@ import {
   cancelParticipation,
   getCities,
   getCurrentUser,
-  getOrganizerContexts,
   getTrip,
   joinTrip,
   previewTripSourceRevision,
@@ -157,11 +156,10 @@ export async function generateMetadata({ params }: TripPageProps): Promise<Metad
 export default async function TripPage({ params, searchParams }: TripPageProps) {
   const { slug } = await params;
   const query = await searchParams;
-  const [result, currentUser, citiesResult, organizerContexts] = await Promise.all([
+  const [result, currentUser, citiesResult] = await Promise.all([
     getTrip(slug),
     getCurrentUser(),
     getCities(),
-    getOrganizerContexts(),
   ]);
 
   if (result.source === "not_found") notFound();
@@ -176,12 +174,13 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
   const tripId = trip.id;
   const coverImage = getTripCardProps(trip).coverImage;
   const isOrganizer = trip.viewerCapabilities.canManageParticipants;
-  const membership = organizerContexts.find((context) => context.organizer.id === trip.organizerId);
-  const canTakeOver = trip.source === "telegram_import" && trip.managementMode === "platform" &&
-    (currentUser?.role === "admin" || membership?.membershipRole === "owner" || membership?.membershipRole === "admin");
+  const recipient = trip.organizer;
+  const canTakeOver = currentUser?.role === "user" && trip.viewerCapabilities.canTakeOver && recipient;
   const canReviewSource = isOrganizer && trip.hasSourceRevision &&
-    (currentUser?.role === "admin" || (trip.managementMode === "organizer" && trip.sourceSyncMode === "compare"));
-  const proposal = canReviewSource ? await previewTripSourceRevision(tripId) : null;
+    (currentUser?.role === "admin" || (trip.managementMode === "organizer" && trip.sourceSyncMode !== "locked"));
+  const canRestore = isOrganizer && trip.managementMode === "organizer" && trip.source === "telegram_import" &&
+    trip.sourceSyncMode !== "locked" && trip.status === "published";
+  const proposal = canReviewSource || canRestore ? await previewTripSourceRevision(tripId) : null;
   const hasParticipantLimit = trip.capacity !== null;
   const placesLeft = Math.max((trip.capacity ?? 0) - trip.confirmedParticipants, 0);
   const waitlist = hasParticipantLimit && placesLeft === 0;
@@ -278,8 +277,9 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
   async function takeOverAction() {
     "use server";
     let destination = `/trips/${tripId}?takenOver=1`;
+    if (!recipient || !canTakeOver) notFound();
     try {
-      await takeOverTrip(tripId);
+      await takeOverTrip(tripId, recipient.id);
       revalidatePath("/", "layout");
     } catch (error) {
       destination = `/trips/${tripId}?takeoverError=${encodeURIComponent(error instanceof Error ? error.message : "Не удалось взять управление")}`;
@@ -292,7 +292,8 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
     const apply = formData.get("apply") === "true";
     let destination = `/trips/${tripId}?sourceReviewed=${apply ? "applied" : "dismissed"}`;
     try {
-      await reviewTripSourceRevision(tripId, apply, String(formData.get("version") ?? ""));
+      const groups = formData.has("chooseGroups") ? formData.getAll("group").map(String) : undefined;
+      await reviewTripSourceRevision(tripId, apply, String(formData.get("version") ?? ""), groups);
       revalidatePath("/", "layout");
     } catch (error) {
       destination = `/trips/${tripId}?sourceError=${encodeURIComponent(error instanceof Error ? error.message : "Не удалось обработать версию источника")}`;
@@ -326,44 +327,67 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
           <span aria-current="page">{trip.title}</span>
         </nav>
         <DataNotice source={result.source} error={result.error} />
-        {canTakeOver ? (
-          <Alert title="Поездка управляется платформой" tone="warning">
-            <p>Вы представляете указанного организатора. После передачи команда сможет редактировать поездку, а изменения из источника будут требовать проверки.</p>
-            <form action={takeOverAction}><Button type="submit">Взять управление поездкой</Button></form>
-          </Alert>
-        ) : null}
-        {hasFlag(query.takenOver) ? <Alert title="Управление передано клубу" tone="success">Теперь доступна проверка новых версий из источника.</Alert> : null}
+        {hasFlag(query.takenOver) ? <Alert title={recipient?.kind === "club" ? "Управление передано клубу" : "Управление передано организатору"} tone="success">Теперь доступна проверка новых версий из источника.</Alert> : null}
         {query.takeoverError ? <Alert title="Не удалось взять управление" tone="danger">{readQueryValue(query.takeoverError)}</Alert> : null}
         {proposal ? (
-          <Alert title={proposal.kind === "cancellation" ? "В источнике поездку отменили" : "Анонс изменился"} tone="warning">
-            {proposal.kind === "cancellation" ? (
-              <p>Подтверждение отменит поездку на сайте и отправит уведомление участникам.</p>
-            ) : proposal.kind === "unrecognized" ? (
-              <p>Анонс удалён или не распознан. Проверьте исходный пост перед решением.</p>
-            ) : (
-              <>
-                <p>Организатор, ведущие и ссылка на запись сохранятся. Время указано по Москве.</p>
-                {proposal.changes.map(change => {
-                  const show = (value: string | null) => change.field === "startAt" && value
-                    ? new Date(value).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })
-                    : value || "Не указано";
-                  return <details key={change.field} open={change.field !== "description"} style={{ overflowWrap: "anywhere" }}>
-                    <summary>{change.label}</summary>
-                    <p><strong>Сейчас</strong> · {show(change.before)}</p>
-                    <p><strong>В источнике</strong> · {show(change.after)}</p>
-                  </details>;
-                })}
-              </>
-            )}
-            {!proposal.canApply && proposal.kind !== "unrecognized" ? <p>Нет изменений, которые можно применить автоматически.</p> : null}
-            <form action={reviewSourceAction}>
-              <input type="hidden" name="version" value={proposal.version} />
-              {proposal.canApply ? <Button name="apply" value="true" type="submit">
-                {proposal.kind === "cancellation" ? "Подтвердить отмену поездки" : "Применить изменения"}
-              </Button> : null}{" "}
-              <Button name="apply" value="false" type="submit" tone="secondary">Оставить текущую версию</Button>
-            </form>
-          </Alert>
+          <details key={proposal.version} open={!proposal.restore}>
+            <summary>{proposal.restore ? "Снова обновлять из Telegram" : "Сравнить с Telegram"}</summary>
+            <Alert title={proposal.restore ? "Ручные изменения на сайте" : proposal.kind === "cancellation" ? "В источнике поездку отменили" : "Анонс изменился"} tone="warning">
+              {proposal.kind === "cancellation" ? (
+                <p>Подтверждение отменит поездку на сайте и отправит уведомление участникам.</p>
+              ) : proposal.kind === "unrecognized" ? (
+                <p>Анонс удалён или не распознан. Проверьте исходный пост перед решением.</p>
+              ) : (
+                <>
+                  <p>Организатор и ведущие сохранятся. Время указано по Москве.</p>
+                  {proposal.restore ? <p>Выберите поля, чтобы заменить их значениями последнего анонса. Дальше действует режим обновления поездки.</p> : null}
+                  {proposal.changes.some(change => change.group === "registration") ?
+                    <p>Проверьте адрес записи. Ссылка изменится только при явном выборе этого пункта.</p> : null}
+                  {proposal.changes.map(change => {
+                    const show = (value: string | null) => change.field === "startAt" && value
+                      ? new Date(value).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })
+                      : value || "Не указано";
+                    return <details key={change.field} open={change.field !== "description"} style={{ overflowWrap: "anywhere" }}>
+                      <summary>{change.label}</summary>
+                      <p><strong>Сейчас</strong> · {show(change.before)}</p>
+                      <p><strong>В источнике</strong> · {show(change.after)}</p>
+                    </details>;
+                  })}
+                </>
+              )}
+              {proposal.blocked === "extraction" ? <p>Не удалось прочитать новую редакцию анонса. Повторим при следующей проверке.</p> : null}
+              {proposal.blocked === "moderation" ? <p>Сначала дождитесь проверки предыдущих правок модератором.</p> : null}
+              {!proposal.blocked && !proposal.canApply && proposal.kind !== "unrecognized" ? <p>Нет изменений, которые можно применить автоматически.</p> : null}
+              <form action={reviewSourceAction} key={proposal.version} hidden={Boolean(proposal.blocked)}>
+                {proposal.kind === "trip" && proposal.canApply ? (
+                  <fieldset className={tripDetailsStyles.revisionChoices}>
+                    <legend>Что обновить из Telegram</legend>
+                    <input type="hidden" name="chooseGroups" value="true" />
+                    {Array.from(new Set(proposal.changes.map(change => change.group))).map(group => {
+                      const members = proposal.changes.filter(change => change.group === group);
+                      const conflict = members.some(change => change.conflict) || (group === "description" && proposal.changes.some(change => change.conflict));
+                      const clears = members.some(change => change.clearsValue);
+                      return (
+                        <label key={group}>
+                          <input type="checkbox" name="group" value={group} defaultChecked={!proposal.restore && group !== "registration" && !conflict && !clears} />
+                          <span>{members.map(change => change.label).join(", ")}
+                            {conflict ? " · изменено на сайте" : ""}
+                            {clears ? " · в анонсе больше нет данных" : ""}
+                          </span>
+                        </label>
+                      );
+                    })}
+                    <p>Неотмеченные данные останутся как на сайте.</p>
+                  </fieldset>
+                ) : null}
+                <input type="hidden" name="version" value={proposal.version} />
+                {proposal.canApply ? <Button name="apply" value="true" type="submit">
+                  {proposal.kind === "cancellation" ? "Подтвердить отмену поездки" : "Применить изменения"}
+                </Button> : null}{" "}
+                {!proposal.restore ? <Button name="apply" value="false" type="submit" tone="secondary">Оставить текущую версию</Button> : null}
+              </form>
+            </Alert>
+          </details>
         ) : canReviewSource ? <Alert title="Не удалось загрузить изменения" tone="warning">Обновите страницу для повторной проверки.</Alert> : null}
         {query.sourceReviewed ? <Alert title="Версия источника обработана" tone="success">Решение сохранено.</Alert> : null}
         {query.sourceError ? <Alert title="Не удалось обработать версию" tone="danger">{readQueryValue(query.sourceError)}</Alert> : null}
@@ -522,6 +546,15 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
                   )}
                 </>
               )}
+              {canTakeOver && recipient ? (
+                <details className={tripDetailsStyles.management}>
+                  <summary>Управление поездкой</summary>
+                  <p>«{recipient.displayName}» сможет редактировать эту поездку в BikeTrips. Изменения из Telegram будут ждать подтверждения. Остальные поездки продолжат импортироваться как раньше.</p>
+                  <form action={takeOverAction}>
+                    <Button type="submit" tone="secondary" size="small">Управлять поездкой в BikeTrips</Button>
+                  </form>
+                </details>
+              ) : null}
             </aside>
           }
         />

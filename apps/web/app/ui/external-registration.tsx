@@ -15,12 +15,13 @@ export function ExternalRegistration({ trip }: { trip: TripDetail }) {
       <div className={styles.importNotice}>
         <strong>Анонс из Telegram</strong>
         <p>
-          Поездка импортирована из Telegram, а не создана на сайте. Запись, вопросы и изменения —
-          у организатора в Telegram.
+          {trip.managementMode === "organizer"
+            ? "Клуб управляет этой поездкой на BikeTrips. Запись и вопросы — у организатора."
+            : "Поездка добавлена из публичного анонса. Уточняйте детали и записывайтесь у организатора."}
           {trip.sourceUrl ? (
             <>
               {" "}
-              <a href={trip.sourceUrl} target="_blank" rel="noopener noreferrer">
+              <a data-club-activity="source" href={trip.sourceUrl} target="_blank" rel="noopener noreferrer">
                 Исходный пост ↗
               </a>
             </>
@@ -28,7 +29,7 @@ export function ExternalRegistration({ trip }: { trip: TripDetail }) {
         </p>
       </div>
       {registrationUrl && trip.status !== "cancelled" ? (
-        <LinkButton className={styles.joinButton} href={registrationUrl} size="large">
+        <LinkButton activity="registration" className={styles.joinButton} href={registrationUrl} size="large">
           Записаться у организатора
         </LinkButton>
       ) : null}
