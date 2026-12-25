@@ -1269,8 +1269,10 @@ export class TripsService {
     if (!trip) {
       throw new NotFoundException("Cover image not found");
     }
-    const access = await this.organizerAccessService.getTripAccess(trip, actor);
-    if (trip.status !== "published" && !access.canViewPrivate) {
+    // Match the visibility of trip cards on public organizer profiles.
+    const publicCover = trip.status === "published" ||
+      (trip.status === "finished" && trip.moderationStatus === "approved");
+    if (!publicCover && !(await this.organizerAccessService.getTripAccess(trip, actor)).canViewPrivate) {
       throw new NotFoundException("Cover image not found");
     }
     if (!trip.coverImage || !this.isUploadedCoverImageUrl(trip.coverImage)) {

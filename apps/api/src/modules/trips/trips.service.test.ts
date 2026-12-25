@@ -863,6 +863,38 @@ describe("TripsService", () => {
     });
   });
 
+  it("serves the public cover of an approved finished trip on the organizer profile", async () => {
+    const context = createTripsService({
+      trips: [createTrip({
+        status: "finished",
+        moderationStatus: "approved",
+        source: "telegram_import",
+        coverImage: `/trips/${tripId}/cover-image?v=123`,
+      })],
+    });
+    await writeStorageFile(coverImagesDirectory, `${tripId}/123-cover.webp`, "cover");
+
+    await expect(context.service.getCoverImageForDownload(tripId)).resolves.toEqual({
+      contentType: "image/webp",
+      content: Buffer.from("cover"),
+    });
+  });
+
+  it.each([
+    ["finished", "pending_review"],
+    ["finished", "rejected"],
+    ["draft", "draft"],
+    ["pending_review", "pending_review"],
+    ["cancelled", "approved"],
+  ] as const)("hides the cover of a %s trip with moderation status %s from guests", async (status, moderationStatus) => {
+    const context = createTripsService({
+      trips: [createTrip({ status, moderationStatus, coverImage: `/trips/${tripId}/cover-image?v=123` })],
+    });
+    await writeStorageFile(coverImagesDirectory, `${tripId}/123-cover.webp`, "cover");
+
+    await expect(context.service.getCoverImageForDownload(tripId)).rejects.toThrow(NotFoundException);
+  });
+
   it("converts an uploaded cover image to JPEG for link previews", async () => {
     const context = createTripsService({
       trips: [createTrip({ coverImage: `/trips/${tripId}/cover-image?v=123` })],
