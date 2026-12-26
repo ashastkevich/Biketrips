@@ -74,6 +74,26 @@ describeDatabase("OrganizerMergesService PostgreSQL integration", () => {
     expect((await createClub(owner.id, "Me")).publicSlug).toBe("club-me");
   });
 
+  it("uses the current profile name across claims, renames and club name collisions", async () => {
+    const owner = await createUser("Иван Петров");
+    await createClub(owner.id, "Иван Петров");
+    const repository = dataSource.getRepository(OrganizerEntity);
+    const profiles = new OrganizersService(repository, dataSource.getRepository(TripEntity));
+    const person = await repository.save(repository.create({
+      userId: owner.id, kind: "person", displayName: "Original import", isClaimed: false,
+    }));
+    expect(person.publicSlug).toBe("ivan-petrov-2");
+    owner.name = "Иван Ёж";
+    await dataSource.getRepository(UserEntity).save(owner);
+    await expect(profiles.get("ivan-petrov-2")).resolves.toMatchObject({ id: person.id, publicSlug: "ivan-yozh" });
+    person.userId = (await createUser("Пётр Соколов")).id;
+    await repository.save(person);
+    for (const reference of [person.id, "ivan-yozh", "pyotr-sokolov"]) {
+      await expect(profiles.get(reference)).resolves.toMatchObject({ id: person.id, publicSlug: "pyotr-sokolov" });
+    }
+    await expect(profiles.get("ivan-petrov")).resolves.toMatchObject({ kind: "club" });
+  });
+
   it("merges an unclaimed duplicate, preserves its public resolution and audits both sides", async () => {
     const admin = await createUser("Admin", "admin");
     const user = await createUser("Owner");

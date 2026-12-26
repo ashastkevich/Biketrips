@@ -247,7 +247,7 @@ export class ClubsService {
     if (membership.role === "owner" || membership.role === "admin") {
       return this.dataSource.getRepository(TripEntity).find({
         where: { organizerId: id },
-        relations: { city: true, participants: true },
+        relations: { city: true, participants: true, organizer: true, importSource: true },
         order: { startAt: "DESC" },
       });
     }
@@ -267,7 +267,7 @@ export class ClubsService {
       : [{ organizerId: id, createdByUserId: actor.id }];
     return this.dataSource.getRepository(TripEntity).find({
       where,
-      relations: { city: true, participants: true },
+      relations: { city: true, participants: true, organizer: true, importSource: true },
       order: { startAt: "DESC" },
     });
   }

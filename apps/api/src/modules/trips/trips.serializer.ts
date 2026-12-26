@@ -113,6 +113,7 @@ function serializePublicTripLeaders(trip: TripEntity) {
     .map((leader) => ({
       id: leader.id,
       personOrganizerId: leader.personOrganizerId,
+      ...(leader.personOrganizer.publicSlug ? { personOrganizerSlug: leader.personOrganizer.publicSlug } : {}),
       displayName: leader.personOrganizer.user?.name ?? leader.personOrganizer.displayName,
       avatarUrl: leader.personOrganizer.user?.avatarUrl ?? leader.personOrganizer.avatarUrl ?? null,
       isPrimary: leader.isPrimary,

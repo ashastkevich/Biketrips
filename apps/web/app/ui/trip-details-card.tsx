@@ -260,7 +260,7 @@ export const TripDetailsCard = forwardRef<HTMLElement, TripDetailsCardProps>(
               </div>
             )}
             {trip.leaders.some((leader) => leader.status === "active" && leader.isPublic) ? <div className={styles.source}>
-              <span>Ведущие: {trip.leaders.filter((leader) => leader.status === "active" && leader.isPublic).map((leader, index, visible) => <span key={leader.id}><Link href={getOrganizerHref(leader.personOrganizerId)}>{leader.displayName}</Link>{index < visible.length - 1 ? ", " : ""}</span>)}</span>
+              <span>Ведущие: {trip.leaders.filter((leader) => leader.status === "active" && leader.isPublic).map((leader, index, visible) => <span key={leader.id}><Link href={getOrganizerHref(leader.personOrganizerSlug ?? leader.personOrganizerId)}>{leader.displayName}</Link>{index < visible.length - 1 ? ", " : ""}</span>)}</span>
             </div> : null}
           </div>
 

@@ -409,6 +409,7 @@ export interface TripUpdate {
 
 export interface TripLeader {
   id: string;
+  personOrganizerSlug?: string;
   personOrganizerId: string;
   displayName: string;
   avatarUrl: string | null;

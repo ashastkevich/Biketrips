@@ -288,6 +288,8 @@ export class TripLeadersService {
         { userId: actor.id })
       .innerJoinAndSelect("leader.trip", "trip")
       .innerJoinAndSelect("trip.city", "city")
+      .leftJoinAndSelect("trip.organizer", "organizer")
+      .leftJoinAndSelect("trip.importSource", "importSource")
       .leftJoinAndSelect("trip.participants", "participants")
       .leftJoinAndSelect("person.user", "user")
       .where("leader.status IN ('active', 'pending') AND (leader.canManage = true OR leader.isPublic = true)")
@@ -414,6 +416,7 @@ export class TripLeadersService {
     return {
       id: leader.id,
       personOrganizerId: leader.personOrganizerId,
+      ...(leader.personOrganizer.publicSlug ? { personOrganizerSlug: leader.personOrganizer.publicSlug } : {}),
       displayName: leader.personOrganizer.user?.name ?? leader.personOrganizer.displayName,
       avatarUrl: leader.personOrganizer.user?.avatarUrl ?? leader.personOrganizer.avatarUrl ?? null,
       isPrimary: leader.isPrimary,

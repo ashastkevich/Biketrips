@@ -190,7 +190,7 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
 
             {organizerProfile ? (
               <OrganizerBio
-                organizerHref={getOrganizerHref(organizerProfile.id)}
+                organizerHref={getOrganizerHref(organizerProfile)}
                 initialBio={organizerProfile.bio ?? ""}
                 action={updateOrganizerBioAction}
               />

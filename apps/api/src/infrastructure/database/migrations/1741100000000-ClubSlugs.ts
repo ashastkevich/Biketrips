@@ -1,6 +1,6 @@
 import type { MigrationInterface, QueryRunner } from "typeorm";
 
-import { assignClubSlug } from "../club-slug.js";
+import { assignOrganizerSlug } from "../organizer-slug.js";
 
 export class ClubSlugs1741100000000 implements MigrationInterface {
   async up(runner: QueryRunner) {
@@ -17,7 +17,7 @@ export class ClubSlugs1741100000000 implements MigrationInterface {
       ORDER BY archived_at IS NOT NULL, is_claimed DESC, created_at, id
     `);
     for (const club of clubs) {
-      await assignClubSlug(runner.manager, club.id, club.display_name);
+      await assignOrganizerSlug(runner.manager, club.id, club.display_name, "club", "club_slugs");
     }
   }
 

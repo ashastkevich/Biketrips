@@ -120,7 +120,7 @@ function LeadersFact({ trip }: { trip: TripDetail }) {
       {leaders.map((leader, index) => (
         <span key={leader.id}>
           {index > 0 ? ", " : null}
-          <Link href={getOrganizerHref(leader.id)} target="_blank">
+          <Link href={getOrganizerHref(leader)} target="_blank">
             {leader.displayName}
           </Link>
           {leader.isPrimary ? " · основной" : null}

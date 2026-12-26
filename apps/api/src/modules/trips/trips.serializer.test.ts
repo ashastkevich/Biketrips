@@ -154,6 +154,26 @@ describe("trip serializers", () => {
     });
   });
 
+  it.each(["published", "finished"] as const)("uses current organizer and leader URLs for %s trips", (status) => {
+    const organizer = createOrganizer({ publicSlug: "ivan-petrov" });
+    const trip = createTrip({
+      status,
+      organizer,
+      importedOrganizer: organizer,
+      source: "telegram_import",
+      leaders: [{
+        id: "leader", personOrganizerId: "person", status: "active", isPublic: true,
+        personOrganizer: createOrganizer({ id: "person", publicSlug: "anna" }),
+      } as TripEntity["leaders"][number]],
+    });
+    expect(serializeTripDetail(trip)).toMatchObject({
+      organizerSlug: "ivan-petrov",
+      organizer: { slug: "ivan-petrov" },
+      importedOrganizer: { slug: "ivan-petrov" },
+      leaders: [{ personOrganizerId: "person", personOrganizerSlug: "anna" }],
+    });
+  });
+
   it("keeps an unknown imported organizer null without substituting the source channel", () => {
     const detail = serializeTripDetail(createTrip({
       source: "telegram_import",

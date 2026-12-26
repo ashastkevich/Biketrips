@@ -49,6 +49,7 @@ export function describeTripOrganizer(organizer: TripOrganizer | null): TripOrga
 }
 
 export interface TripLeaderView {
+  slug?: string;
   id: string;
   displayName: string;
   isPrimary: boolean;
@@ -62,6 +63,7 @@ export function describeTripLeaders(leaders: TripLeader[]): TripLeaderView[] {
     .sort((left, right) => Number(right.isPrimary) - Number(left.isPrimary))
     .map((leader) => ({
       id: leader.personOrganizerId,
+      ...(leader.personOrganizerSlug ? { slug: leader.personOrganizerSlug } : {}),
       displayName: leader.displayName,
       isPrimary: leader.isPrimary,
     }));

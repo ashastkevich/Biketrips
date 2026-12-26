@@ -141,10 +141,10 @@ describe("site-wide, city and organizer markup", () => {
   });
 
   it("links an organizer page back to the home page", () => {
-    expect(getOrganizerJsonLd({ id: "organizer-1", displayName: "Анна" })[0]).toMatchObject({
+    expect(getOrganizerJsonLd({ id: "organizer-1", slug: "anna", displayName: "Анна" })[0]).toMatchObject({
       itemListElement: [
         { item: "https://biketrips.ru/" },
-        { name: "Анна", item: "https://biketrips.ru/organizers/organizer-1" },
+        { name: "Анна", item: "https://biketrips.ru/organizers/anna" },
       ],
     });
   });

@@ -9,6 +9,7 @@ import { BackfillOrganizerOwnerMemberships1739600000000 } from "./migrations/173
 import { BackfillOrganizerTripAttribution1739900000000 } from "./migrations/1739900000000-BackfillOrganizerTripAttribution.js";
 import { BackfillImportOrganizerChain1740400000000 } from "./migrations/1740400000000-BackfillImportOrganizerChain.js";
 import { ReplaceChannelOrganizerWithChain1740500000000 } from "./migrations/1740500000000-ReplaceChannelOrganizerWithChain.js";
+import { PersonalOrganizerSlugs1741200000000 } from "./migrations/1741200000000-PersonalOrganizerSlugs.js";
 import { ClubSlugs1741100000000 } from "./migrations/1741100000000-ClubSlugs.js";
 
 const adminUrlValue = process.env.TEST_DATABASE_ADMIN_URL;
@@ -503,11 +504,13 @@ describeDatabase("Organizer attribution backfill", () => {
       .toBe(candidateId);
   }, 60_000);
 
-  it("backfills existing clubs, preferring claimed profiles and excluding people", async () => {
+  it("backfills clubs before personal profiles and preserves finished trip links", async () => {
     const owner = await insertUser("Club owner");
     const duplicate = await insertOrganizer(owner, "Клуб № 5", "club", false);
     const club = await insertOrganizer(owner, "Клуб 5", "club", true);
     const person = await insertOrganizer(owner, "Клуб 5", "person", true);
+    const pastTrip = await insertTrip(person, person, "past-person-ride");
+    await dataSource.query("UPDATE trips SET status = 'finished', start_at = now() - interval '1 day' WHERE id = $1", [pastTrip]);
     const migration = new ClubSlugs1741100000000();
     const runner = dataSource.createQueryRunner();
     try {
@@ -520,6 +523,22 @@ describeDatabase("Organizer attribution backfill", () => {
         { id: duplicate, public_slug: "klub-5-2" },
         { id: person, public_slug: null },
       ]);
+      const personal = new PersonalOrganizerSlugs1741200000000();
+      await personal.up(runner);
+      expect(await runner.query(
+        "SELECT id, public_slug FROM organizers WHERE id = ANY($1) ORDER BY public_slug",
+        [[club, person]],
+      )).toEqual([
+        { id: person, public_slug: "club-owner" },
+        { id: club, public_slug: "klub-5" },
+      ]);
+      expect(await runner.query(`
+        SELECT t.status, o.public_slug FROM trips t
+        JOIN organizers o ON o.id = t.organizer_id
+        JOIN organizer_slugs s ON s.slug = o.public_slug AND s.organizer_id = o.id
+        WHERE t.id = $1
+      `, [pastTrip])).toEqual([{ status: "finished", public_slug: "club-owner" }]);
+      await personal.down(runner);
       await migration.down(runner);
     } finally {
       await runner.release();
