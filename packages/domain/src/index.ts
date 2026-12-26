@@ -815,3 +815,39 @@ export interface DuplicateReview {
   incomingUrl: string;
   incomingOrganizer: string | null;
 }
+
+export const analyticsPeriods = [1, 7, 30, 90] as const;
+export type AnalyticsPeriod = (typeof analyticsPeriods)[number];
+
+export interface AnalyticsCounts {
+  users: number;
+  active: number;
+  published: number;
+  imported: number;
+  applications: number;
+  cancellations: number;
+  views: number;
+  clicks: number;
+}
+
+export interface AnalyticsRank {
+  id: string;
+  name: string;
+  published: number;
+  applications: number;
+  participants: number;
+  views: number;
+  clicks: number;
+  previousApplications: number;
+  previousClicks: number;
+}
+
+export interface AdminAnalytics {
+  totalUsers: number;
+  occupancy: number | null;
+  limitedTrips: number;
+  current: AnalyticsCounts;
+  previous: AnalyticsCounts;
+  daily: (AnalyticsCounts & { date: string })[];
+  rankings: Record<"trips" | "organizers" | "clubs" | "cities" | "channels", AnalyticsRank[]>;
+}

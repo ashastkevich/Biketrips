@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import { cookies } from "next/headers";
 import { cache } from "react";
 import type {
+  AnalyticsPeriod,
   AdminOrganizerClaimRequest,
   ClaimStatus,
   ClubAuditEvent,
@@ -317,6 +318,10 @@ export async function previewTripSourceRevision(tripId: string) {
 
 export async function reviewTripSourceRevision(tripId: string, apply: boolean, version: string, groups?: string[]): Promise<void> {
   await (await createClient({ requireUserSession: true })).reviewTripSourceRevision(tripId, apply, version, groups);
+}
+
+export async function getAdminAnalytics(days: AnalyticsPeriod) {
+  return (await createClient({ requireUserSession: true })).getAdminAnalytics(days);
 }
 
 export async function getImportRegistry() {

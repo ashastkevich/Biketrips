@@ -1,5 +1,5 @@
 {
-  "files": ["vitest.config.ts", "playwright.config.ts", "e2e/auth-smoke.e2e.ts", "e2e/fixtures.ts", "e2e/import-settings.e2e.ts", "e2e/organizer-roles.e2e.ts"],
+  "files": ["vitest.config.ts", "playwright.config.ts", "e2e/analytics.e2e.ts", "e2e/auth-smoke.e2e.ts", "e2e/fixtures.ts", "e2e/import-settings.e2e.ts", "e2e/organizer-roles.e2e.ts"],
   "references": [
     { "path": "./packages/config" },
     { "path": "./packages/domain" },

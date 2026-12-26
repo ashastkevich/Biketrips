@@ -15,6 +15,8 @@ import type {
   CreateClubInput,
   ImportedPostAttribution,
   ImportRunResult,
+  AdminAnalytics,
+  AnalyticsPeriod,
   ImportRegistry,
   DuplicateReview,
   RegistryReview,
@@ -162,6 +164,10 @@ export class BikeTripsApiClient {
 
   async reviewTripSourceRevision(id: string, apply: boolean, version: string, groups?: string[]): Promise<{ id: string; tripId: string; applied: boolean }> {
     return this.post(`/trips/${encodeURIComponent(id)}/source-sync/review`, { apply, version, groups }, true);
+  }
+
+  async getAdminAnalytics(days: AnalyticsPeriod): Promise<AdminAnalytics> {
+    return this.get(`/admin/analytics?days=${days}`, true);
   }
 
   async getImportRegistry(): Promise<ImportRegistry> {

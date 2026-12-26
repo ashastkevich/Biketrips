@@ -150,6 +150,7 @@ export default async function ModerationPage({ searchParams }: ModerationPagePro
             <h1>Модерация поездок</h1>
           </div>
           <div className={styles.headerActions}>
+            <LinkButton href="/admin/analytics" tone="secondary" size="small">Аналитика</LinkButton>
             <LinkButton href="/admin/registry" tone="secondary" size="small">
               Реестр поездок и клубов
             </LinkButton>

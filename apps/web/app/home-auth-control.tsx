@@ -81,6 +81,12 @@ export function ProfileMenu({ tone = "light", isAdmin = false }: ProfileMenuProp
           </Link>
           {isAdmin ? (
             <>
+              <Link href="/admin/analytics" role="menuitem" onClick={() => setShowProfileMenu(false)}>
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M4 20h16M6 16v-5m6 5V4m6 12V8" stroke="currentColor" strokeLinecap="round" strokeWidth="2" />
+                </svg>
+                Аналитика
+              </Link>
               <Link href="/admin/moderation" role="menuitem" onClick={() => setShowProfileMenu(false)}>
                 <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path d="M12 3.5 5 6.5v5c0 4.2 2.9 7.6 7 9 4.1-1.4 7-4.8 7-9v-5l-7-3Z" stroke="currentColor" strokeLinejoin="round" strokeWidth="2" />

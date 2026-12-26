@@ -1,5 +1,7 @@
-import { NotFoundException, Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Req, UseGuards } from "@nestjs/common";
+import { BadRequestException, Header, Query, NotFoundException, Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Req, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
+import { analyticsPeriods } from "@biketrips/domain";
+import { readAnalytics } from "./analytics.js";
 import type { AttributionOption, ImportRegistry, RegistryReview } from "@biketrips/domain";
 import { InjectDataSource } from "@nestjs/typeorm";
 import { IsString, MinLength } from "class-validator";
@@ -41,6 +43,16 @@ export class AdminController {
       status: "ok",
       database: this.dataSource.isInitialized ? "connected" : "disconnected",
     };
+  }
+
+  @Get("analytics")
+  @UseGuards(JwtAuthGuard, AdminGuard)
+  @ApiBearerAuth()
+  @Header("Cache-Control", "private, no-store")
+  async analytics(@Query("days") days: string = "30") {
+    const period = analyticsPeriods.find(value => String(value) === days);
+    if (!period) throw new BadRequestException("Unsupported reporting period");
+    return readAnalytics(this.dataSource, period);
   }
 
   @Get("import-registry")
