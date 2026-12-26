@@ -20,6 +20,7 @@ export function serializeOrganizerProfile(
 ): OrganizerProfile {
   return {
     id: organizer.id,
+    ...(organizer.publicSlug ? { slug: organizer.publicSlug } : {}),
     kind: organizer.kind,
     displayName:
       organizer.kind === "person"

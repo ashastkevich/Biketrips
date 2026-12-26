@@ -60,7 +60,7 @@ function OrganizerFact({ trip }: { trip: TripDetail }) {
   const username = trip.importedOrganizer?.telegramUsername;
   return (
     <>
-      <Link href={getOrganizerHref(organizer.id)} target="_blank">
+      <Link href={getOrganizerHref(trip.organizer ?? organizer.id)} target="_blank">
         {organizer.displayName}
       </Link>
       {organizer.kindLabel ? ` · ${organizer.kindLabel}` : null}

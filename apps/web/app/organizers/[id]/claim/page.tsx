@@ -16,6 +16,7 @@ import {
   verifyClubCode,
 } from "../../../lib/api";
 import { CopyCode, CheckCode } from "./claim-code";
+import { getOrganizerHref } from "../../../lib/organizer-links";
 import { AppTopbar } from "../../../lib/app-topbar";
 import { noIndexMetadata } from "../../../lib/site";
 import { Button, LinkButton } from "../../../ui/components";
@@ -87,7 +88,7 @@ export default async function ClaimPage({ params, searchParams }: {
   const saved = typeof query.saved === "string" ? query.saved : null;
 
   return <><AppTopbar showCreateAction={false} /><main className={`shell app-content-shell ${styles.page}`}>
-    <header className={styles.header}><div><p>Доступ к существующему профилю</p><h1>{profile.displayName}</h1><p>{profile.kind === "club" ? "Клуб" : "Личный профиль организатора"}</p></div><LinkButton href={`/organizers/${id}`} tone="secondary">Публичная страница</LinkButton></header>
+    <header className={styles.header}><div><p>Доступ к существующему профилю</p><h1>{profile.displayName}</h1><p>{profile.kind === "club" ? "Клуб" : "Личный профиль организатора"}</p></div><LinkButton href={getOrganizerHref(profile)} tone="secondary">Публичная страница</LinkButton></header>
     {error ? <p className={`${styles.notice} ${styles.error}`} role="alert">{error}</p> : null}{saved ? <p className={styles.notice} role="status">{saved}</p> : null}
     {club ? (
       <section className={styles.card}>
@@ -111,7 +112,7 @@ export default async function ClaimPage({ params, searchParams }: {
         ) : null}
         <div className={styles.actions}>
           <LinkButton href={`/clubs/${club.organizer.id}`}>Перейти в кабинет клуба</LinkButton>
-          <LinkButton href={`/organizers/${club.organizer.id}`} tone="secondary">Открыть расписание</LinkButton>
+          <LinkButton href={getOrganizerHref(club.organizer)} tone="secondary">Открыть расписание</LinkButton>
         </div>
       </section>
     ) : pending && pending.method === "manual" ? (

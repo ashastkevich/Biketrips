@@ -57,6 +57,23 @@ describeDatabase("OrganizerMergesService PostgreSQL integration", () => {
     await adminClient?.end();
   });
 
+  it("reserves unique club URLs and keeps old links after renames", async () => {
+    const owner = await createUser("Owner");
+    const profiles = new OrganizersService(dataSource.getRepository(OrganizerEntity), dataSource.getRepository(TripEntity));
+    const first = await createClub(owner.id, "Вело Ёж");
+    const second = await createClub(owner.id, "Velo Yozh");
+    expect(first.publicSlug).toBe("velo-yozh");
+    expect(second.publicSlug).toBe("velo-yozh-2");
+    first.displayName = "Колёса";
+    await dataSource.getRepository(OrganizerEntity).save(first);
+    for (const reference of [first.id, "velo-yozh", "kolyosa"]) {
+      await expect(profiles.get(reference)).resolves.toMatchObject({ id: first.id, publicSlug: "kolyosa" });
+    }
+    await expect(profiles.get("velo-yozh-2")).resolves.toMatchObject({ id: second.id });
+    await expect(profiles.get("unknown-club")).rejects.toThrow("Organizer not found");
+    expect((await createClub(owner.id, "Me")).publicSlug).toBe("club-me");
+  });
+
   it("merges an unclaimed duplicate, preserves its public resolution and audits both sides", async () => {
     const admin = await createUser("Admin", "admin");
     const user = await createUser("Owner");
@@ -70,6 +87,7 @@ describeDatabase("OrganizerMergesService PostgreSQL integration", () => {
     expect(merged).toMatchObject({ mergedIntoOrganizerId: target.id, isClaimed: false });
     expect(merged.archivedAt).not.toBeNull();
     const publicProfiles = new OrganizersService(dataSource.getRepository(OrganizerEntity), dataSource.getRepository(TripEntity));
+    await expect(publicProfiles.get("duplicate")).resolves.toMatchObject({ id: target.id, publicSlug: "canonical-club" });
     await expect(publicProfiles.get(source.id)).resolves.toMatchObject({ id: target.id, displayName: target.displayName });
     expect(await dataSource.getRepository(AuditEventEntity).count({ where: [
       { organizerId: source.id, action: "organizer.merged" }, { organizerId: target.id, action: "organizer.merge_received" },

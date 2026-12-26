@@ -22,6 +22,9 @@ export class OrganizerEntity {
   @Column({ name: "display_name", type: "text" })
   displayName!: string;
 
+  @Column({ name: "public_slug", type: "text", nullable: true, insert: false, update: false })
+  publicSlug?: string | null;
+
   @Column({ type: "text", nullable: true })
   bio!: string | null;
 

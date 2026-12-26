@@ -24,6 +24,7 @@ import { appDataSource } from "./infrastructure/database/data-source.js";
       type: "postgres",
       url: process.env.DATABASE_URL ?? "postgres://biketrips:biketrips@localhost:5432/biketrips",
       entities: appDataSource.options.entities,
+      subscribers: appDataSource.options.subscribers,
       migrations: ["dist/infrastructure/database/migrations/*.js"],
       synchronize: false,
     }),

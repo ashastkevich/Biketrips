@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { LessThan, MoreThanOrEqual, Repository, type FindOptionsWhere } from "typeorm";
 
+import { organizerUuid } from "../../infrastructure/database/club-slug.js";
 import { ImportSourceEntity } from "../../infrastructure/database/entities/import-source.entity.js";
 import { OrganizerExternalIdentityEntity } from "../../infrastructure/database/entities/organizer-external-identity.entity.js";
 import { OrganizerEntity } from "../../infrastructure/database/entities/organizer.entity.js";
@@ -21,6 +22,11 @@ export class OrganizersService {
   ) {}
 
   async get(id: string): Promise<OrganizerEntity> {
+    if (!organizerUuid.test(id)) {
+      const [match] = await this.organizersRepository.query("SELECT organizer_id FROM club_slugs WHERE slug = $1", [id]);
+      if (!match) throw new NotFoundException("Organizer not found");
+      id = match.organizer_id;
+    }
     let organizer = await this.findOrFail({ id });
     const visited = new Set<string>();
     while (organizer.mergedIntoOrganizerId) {

@@ -2,7 +2,8 @@ import type { OrganizerProfile } from "@biketrips/domain";
 
 import { DEFAULT_TRIP_TIME_ZONE } from "./trip-time";
 
-export function getOrganizerHref(organizerId: string): string {
+export function getOrganizerHref(organizer: string | { id: string; slug?: string }): string {
+  const organizerId = typeof organizer === "string" ? organizer : organizer.slug || organizer.id;
   return `/organizers/${encodeURIComponent(organizerId)}`;
 }
 

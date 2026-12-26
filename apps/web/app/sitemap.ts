@@ -16,7 +16,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const cities = citiesResult.data.length > 0 ? citiesResult.data : fallbackCities;
   const nonEmptyCityIds = new Set(trips.map((trip) => trip.cityId));
   // Organizers with an upcoming public trip; their pages list those trips.
-  const organizerIds = [...new Set(trips.map((trip) => trip.organizerId).filter((id) => id !== null))];
+  const organizerReferences = [...new Set(trips.map((trip) => trip.organizerSlug ?? trip.organizerId).filter((id) => id !== null))];
 
   return [
     { url: `${SITE_URL}/`, changeFrequency: "daily", priority: 1 },
@@ -30,8 +30,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "daily" as const,
       priority: 0.8,
     })),
-    ...organizerIds.map((organizerId) => ({
-      url: `${SITE_URL}${getOrganizerHref(organizerId)}`,
+    ...organizerReferences.map((reference) => ({
+      url: `${SITE_URL}${getOrganizerHref(reference)}`,
       changeFrequency: "weekly" as const,
       priority: 0.5,
     })),

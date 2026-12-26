@@ -221,7 +221,7 @@ export default async function ClubPage({ params, searchParams }: {
     {query.invited || query.transferred ? <section className={styles.notice}><strong>{query.transferred ? "Передача владения создана" : "Приглашение создано"}</strong><p>Передайте ссылку лично получателю. Она действует 7 дней.</p>{inviteToken ? <Link className={styles.link} href={`/invitations/${inviteToken}`}>Открыть приглашение</Link> : null}</section> : null}
 
     {overview === null ? <p role="status">Не удалось загрузить информацию об импорте.</p> : null}
-    {overview ? <ClubImportPanel overview={overview} clubId={id} channelAction={channelAction} /> : null}
+    {overview ? <ClubImportPanel overview={overview} clubId={id} clubSlug={club.slug} channelAction={channelAction} /> : null}
     {questions.length ? (
       <section className={styles.card}>
         <h2>Проверьте изменения из Telegram</h2>

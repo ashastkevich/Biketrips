@@ -79,6 +79,7 @@ export function canRevokeClubRole(
 
 export interface OrganizerContext {
   organizer: {
+    slug?: string;
     id: string;
     kind: "person" | "club";
     displayName: string;
@@ -353,6 +354,7 @@ export interface TripSummary {
   cityId: string;
   city: string;
   organizerId: string | null;
+  organizerSlug?: string;
   startDateTime: string;
   startLocationName: string;
   /** Null only for imported trips whose post did not state it ("Не указано"). */
@@ -448,6 +450,7 @@ export interface TripLeaderInvitationPreview {
 export type InvitationPreview = ClubInvitationPreview | TripLeaderInvitationPreview;
 
 export interface TripOrganizer {
+  slug?: string;
   id: string;
   displayName: string;
   isVerified: boolean;
@@ -496,6 +499,7 @@ export const organizerBioMaxLength = 500;
  * contacts: riders reach the organizer by joining one of the trips.
  */
 export interface OrganizerProfile {
+  slug?: string;
   id: string;
   kind: "person" | "channel" | "club";
   displayName: string;

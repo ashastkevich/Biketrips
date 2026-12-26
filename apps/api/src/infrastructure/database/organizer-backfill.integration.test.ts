@@ -9,6 +9,7 @@ import { BackfillOrganizerOwnerMemberships1739600000000 } from "./migrations/173
 import { BackfillOrganizerTripAttribution1739900000000 } from "./migrations/1739900000000-BackfillOrganizerTripAttribution.js";
 import { BackfillImportOrganizerChain1740400000000 } from "./migrations/1740400000000-BackfillImportOrganizerChain.js";
 import { ReplaceChannelOrganizerWithChain1740500000000 } from "./migrations/1740500000000-ReplaceChannelOrganizerWithChain.js";
+import { ClubSlugs1741100000000 } from "./migrations/1741100000000-ClubSlugs.js";
 
 const adminUrlValue = process.env.TEST_DATABASE_ADMIN_URL;
 const describeDatabase = describe.skipIf(!adminUrlValue);
@@ -501,4 +502,27 @@ describeDatabase("Organizer attribution backfill", () => {
     expect((await dataSource.query(`SELECT organizer_id FROM trips WHERE id = $1`, [channelTripId]))[0].organizer_id)
       .toBe(candidateId);
   }, 60_000);
+
+  it("backfills existing clubs, preferring claimed profiles and excluding people", async () => {
+    const owner = await insertUser("Club owner");
+    const duplicate = await insertOrganizer(owner, "Клуб № 5", "club", false);
+    const club = await insertOrganizer(owner, "Клуб 5", "club", true);
+    const person = await insertOrganizer(owner, "Клуб 5", "person", true);
+    const migration = new ClubSlugs1741100000000();
+    const runner = dataSource.createQueryRunner();
+    try {
+      await migration.up(runner);
+      expect(await runner.query(
+        "SELECT id, public_slug FROM organizers WHERE id = ANY($1) ORDER BY public_slug",
+        [[club, duplicate, person]],
+      )).toEqual([
+        { id: club, public_slug: "klub-5" },
+        { id: duplicate, public_slug: "klub-5-2" },
+        { id: person, public_slug: null },
+      ]);
+      await migration.down(runner);
+    } finally {
+      await runner.release();
+    }
+  });
 });

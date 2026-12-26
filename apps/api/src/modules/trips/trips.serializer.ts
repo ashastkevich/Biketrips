@@ -56,6 +56,7 @@ export function serializeTripSummary(
     cityId: trip.cityId,
     city: trip.city.name,
     organizerId: trip.organizer?.kind === "channel" || trip.importSource?.fallbackOrganizerId === trip.organizerId ? null : trip.organizerId,
+    ...(trip.organizer?.publicSlug && trip.importSource?.fallbackOrganizerId !== trip.organizerId ? { organizerSlug: trip.organizer.publicSlug } : {}),
     startDateTime: trip.startAt.toISOString(),
     startLocationName: trip.startLocationName,
     distanceKm: trip.distanceKm === null ? null : Number(trip.distanceKm),
@@ -93,6 +94,7 @@ export function serializeTripSummary(
 function serializeTripOrganizer(organizer: OrganizerEntity, includeTelegramUsername = false) {
   return {
     id: organizer.id,
+    ...(organizer.publicSlug ? { slug: organizer.publicSlug } : {}),
     // Channels and clubs are shown by their own name, not their system user.
     displayName:
       organizer.kind === "person"

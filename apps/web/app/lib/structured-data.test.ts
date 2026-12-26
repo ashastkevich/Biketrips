@@ -84,7 +84,7 @@ describe("getTripJsonLd", () => {
   });
 
   it("names the club the imported trip is attributed to, not the source channel", () => {
-    const club = { ...trip.organizer!, id: "club-1", displayName: "Велоклуб", kind: "club" as const };
+    const club = { ...trip.organizer!, id: "club-1", slug: "veloklub", displayName: "Велоклуб", kind: "club" as const };
     const [event] = getTripJsonLd(
       {
         ...trip,
@@ -99,7 +99,7 @@ describe("getTripJsonLd", () => {
     expect(event!.organizer).toEqual({
       "@type": "Organization",
       name: "Велоклуб",
-      url: "https://biketrips.ru/organizers/club-1",
+      url: "https://biketrips.ru/organizers/veloklub",
     });
   });
 

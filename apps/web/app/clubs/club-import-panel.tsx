@@ -1,4 +1,5 @@
 import type { ClubImportDecision, ClubImportOverview } from "@biketrips/domain";
+import { getOrganizerHref } from "../lib/organizer-links";
 import { formatDateTime } from "../lib/labels";
 import { Button, LinkButton } from "../ui/components";
 import styles from "./clubs.module.css";
@@ -27,9 +28,10 @@ const channelStateLabels = {
   unlinked: "Импорт канала не настроен",
 };
 
-export function ClubImportPanel({ overview, clubId, channelAction }: {
+export function ClubImportPanel({ overview, clubId, clubSlug, channelAction }: {
   overview: ClubImportOverview;
   clubId: string;
+  clubSlug?: string;
   channelAction: (data: FormData) => Promise<void>;
 }) {
   const { activity, channels } = overview;
@@ -78,7 +80,7 @@ export function ClubImportPanel({ overview, clubId, channelAction }: {
         </p>
       ) : null}
       <div className={styles.actions}>
-        <LinkButton href={`/organizers/${clubId}`} tone="secondary">Открыть расписание клуба</LinkButton>
+        <LinkButton href={getOrganizerHref({ id: clubId, slug: clubSlug })} tone="secondary">Открыть расписание клуба</LinkButton>
       </div>
     </section>
   );

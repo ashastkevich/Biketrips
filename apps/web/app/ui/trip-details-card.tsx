@@ -49,7 +49,7 @@ function TelegramIcon() {
 
 function OrganizerLink({ organizer }: { organizer: TripOrganizer }) {
   return (
-    <Link className={styles.organizer} href={getOrganizerHref(organizer.id)}>
+    <Link className={styles.organizer} href={getOrganizerHref(organizer)}>
       <span className={styles.organizerAvatar} aria-hidden="true">
         {organizer.displayName.replace(/^@/, "").slice(0, 1)}
       </span>

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Req, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { OrganizerProfile } from "@biketrips/domain";
 
@@ -40,7 +40,7 @@ export class OrganizersController {
 
   /** Public: no authentication, and the response never includes contacts. */
   @Get(":id")
-  async get(@Param("id", new ParseUUIDPipe()) id: string): Promise<OrganizerProfile> {
+  async get(@Param("id") id: string): Promise<OrganizerProfile> {
     return this.toProfile(await this.organizersService.get(id));
   }
 

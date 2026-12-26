@@ -60,6 +60,8 @@ import { ImportOrigins1740600000000 } from "./migrations/1740600000000-ImportOri
 import { ImportSchedule1740700000000 } from "./migrations/1740700000000-ImportSchedule.js";
 import { ClubActivity1740800000000 } from "./migrations/1740800000000-ClubActivity.js";
 import { ImportSnapshots1740850000000 } from "./migrations/1740850000000-ImportSnapshots.js";
+import { ClubSlugSubscriber } from "./club-slug.js";
+import { ClubSlugs1741100000000 } from "./migrations/1741100000000-ClubSlugs.js";
 import { ClubClaimCodes1741000000000 } from "./migrations/1741000000000-ClubClaimCodes.js";
 import { ClubImportPolicy1740900000000 } from "./migrations/1740900000000-ClubImportPolicy.js";
 
@@ -129,6 +131,8 @@ export const appDataSource = new DataSource({
     ImportSnapshots1740850000000,
     ClubImportPolicy1740900000000,
     ClubClaimCodes1741000000000,
+    ClubSlugs1741100000000,
   ],
+  subscribers: [ClubSlugSubscriber],
   synchronize: false,
 });

@@ -796,6 +796,7 @@ export class ClubsService {
     return {
       organizer: {
         id: organizer.id,
+        ...(organizer.publicSlug ? { slug: organizer.publicSlug } : {}),
         kind: organizer.kind === "club" ? "club" : "person",
         displayName: organizer.displayName,
         avatarUrl: organizer.avatarUrl ?? null,
