@@ -217,6 +217,36 @@ describeDatabase("TripLeadersService PostgreSQL integration", () => {
     expect(updateEvents.every((event) => event.actorUserId === owner.id)).toBe(true);
   });
 
+  it.each(["finished", "published"] as const)("locks %s rides even with an outstanding invitation", async status => {
+    const owner = actor((await user("Archive owner")).id);
+    const invited = actor((await user("Pending leader")).id);
+    const admin = { id: (await user("Platform admin")).id, role: "admin" as const };
+    const club = await clubs.createClub(owner, { displayName: "Archive club" });
+    const ride = await trip(club.organizer.id, owner.id);
+    const offer = await leaders.invite(ride.id, owner, { userId: invited.id });
+    const assignments = dataSource.getRepository(TripLeaderEntity);
+    const pending = await assignments.findOneByOrFail({ tripId: ride.id });
+    // Exercise both early completion and the interval before the automatic finish job.
+    await dataSource.getRepository(TripEntity).update(ride.id, {
+      status, startAt: status === "finished" ? ride.startAt : new Date(Date.now() - 60_000),
+    });
+    for (const viewer of [owner, admin]) {
+      const result = await trips.getVisibleBySlugOrId(ride.id, viewer);
+      expect(result.access).toMatchObject({
+        canViewPrivate: true, canEditTrip: false, canManageParticipants: false, canManageLeaders: false,
+      });
+      await expect(leaders.invite(ride.id, viewer, { userId: admin.id })).rejects.toMatchObject({ status: 403 });
+      await expect(leaders.update(ride.id, pending.id, viewer, { isPrimary: true })).rejects.toMatchObject({ status: 403 });
+      await expect(leaders.revoke(ride.id, pending.id, viewer)).rejects.toMatchObject({ status: 403 });
+      await expect(trips.update(ride.id, { title: "Changed" }, viewer)).rejects.toMatchObject({ status: 403 });
+    }
+    await expect(leaders.preview(offer.token)).resolves.toMatchObject({ status: "expired" });
+    await expect(leaders.accept(offer.token, invited)).rejects.toMatchObject({ status: 410 });
+    await expect(leaders.revokeInvitation(offer.id, owner)).rejects.toMatchObject({ status: 410 });
+    expect(await leaders.listMine(invited)).toEqual([]);
+    expect(await assignments.findBy({ tripId: ride.id })).toMatchObject([{ id: pending.id, status: "pending" }]);
+  });
+
   it("revokes a pending invitation and its exact assignment", async () => {
     const owner = await user("Revoke owner");
     const invited = await user("Pending leader");

@@ -1,7 +1,7 @@
 import { ForbiddenException, Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { In, Repository } from "typeorm";
-import type { OrganizerMembershipRole } from "@biketrips/domain";
+import { isPastTrip, type OrganizerMembershipRole } from "@biketrips/domain";
 
 import { OrganizerMembershipEntity } from "../../infrastructure/database/entities/organizer-membership.entity.js";
 import { OrganizerEntity } from "../../infrastructure/database/entities/organizer.entity.js";
@@ -25,7 +25,7 @@ export interface TripAccess {
   canTakeOver?: boolean;
 }
 
-export interface TripAccessSubject {
+export interface TripAccessSubject extends Pick<TripEntity, "status" | "startAt"> {
   id: string;
   organizerId: string | null;
   source: TripEntity["source"];
@@ -71,16 +71,17 @@ export function computeTripAccess(
   const canManageLeaders =
     isPlatformAdmin || (organizerManaged && (isClubManager || isInTripOrganizerScope));
   const canExportParticipants = isPlatformAdmin || (organizerManaged && isClubManager);
-  const canManageTrip = isPlatformAdmin || canManage;
+  const canViewPrivate = isPlatformAdmin || canManage;
+  const writable = !isPastTrip(trip);
 
   return {
     isPlatformAdmin,
     membershipRole: facts.membershipRole,
     isTripLeader: facts.isTripLeader,
-    canViewPrivate: canManageTrip,
-    canEditTrip: canManageTrip,
-    canManageParticipants: canManageTrip,
-    canManageLeaders,
+    canViewPrivate,
+    canEditTrip: writable && canViewPrivate,
+    canManageParticipants: writable && canViewPrivate,
+    canManageLeaders: writable && canManageLeaders,
     canExportParticipants,
   };
 }
@@ -246,7 +247,7 @@ export class OrganizerAccessService {
       computeTripAccess(trip, { id: userId, role: "user" }, {
         membershipRole: role,
         isTripLeader: leaderUserIds.has(userId),
-      }).canManageParticipants,
+      }).canViewPrivate,
     ).map(([userId]) => userId);
   }
 }

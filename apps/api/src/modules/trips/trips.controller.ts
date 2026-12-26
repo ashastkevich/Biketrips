@@ -104,7 +104,7 @@ export class TripsController {
         includePendingRevision: access.canViewPrivate,
         viewerCapabilities: access,
         participantContacts: {
-          all: access.canManageParticipants,
+          all: access.canViewPrivate,
           viewerUserId: request.user?.id,
         },
       }),
@@ -121,7 +121,7 @@ export class TripsController {
         includePendingRevision: access.canViewPrivate,
         viewerCapabilities: access,
         participantContacts: {
-          all: access.canManageParticipants,
+          all: access.canViewPrivate,
           viewerUserId: request.user.id,
         },
       }),
@@ -196,7 +196,7 @@ export class TripsController {
       includePendingRevision: result.includePendingRevision,
       viewerCapabilities: result.access,
       participantContacts: {
-        all: result.access.canManageParticipants,
+        all: result.access.canViewPrivate,
         viewerUserId: request.user?.id,
       },
     });

@@ -1,7 +1,7 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import { DataSource, IsNull, Repository } from "typeorm";
-import type { ParticipantStatus } from "@biketrips/domain";
+import { isPastTrip, type ParticipantStatus } from "@biketrips/domain";
 import { isUUID } from "class-validator";
 
 import { TripParticipantEntity } from "../../infrastructure/database/entities/trip-participant.entity.js";
@@ -37,7 +37,10 @@ export class ParticipantsService {
     tripId: string,
     actor: OrganizerAccessActor,
   ): Promise<TripParticipantEntity[]> {
-    await this.assertTripManager(tripId, actor);
+    const trip = await this.getTrip(tripId);
+    if (!(await this.organizerAccessService.getTripAccess(trip, actor)).canViewPrivate) {
+      throw new ForbiddenException("You do not have access to view participants");
+    }
     return this.participantsRepository.find({
       where: { tripId },
       relations: { user: { telegramAccounts: true } },
@@ -75,7 +78,7 @@ export class ParticipantsService {
         throw new NotFoundException("Trip not found");
       }
 
-      if (trip.status !== "published") {
+      if (trip.status !== "published" || isPastTrip(trip)) {
         throw new BadRequestException("Trip is not open for registration");
       }
 
@@ -180,6 +183,7 @@ export class ParticipantsService {
       throw new NotFoundException("Active registration not found");
     }
 
+    if (isPastTrip(await this.getTrip(tripId))) throw new BadRequestException("Поездка уже прошла");
     const previousStatus = participant.status;
     participant.status = "cancelled";
     const savedParticipant = await this.participantsRepository.save(participant);
@@ -198,7 +202,7 @@ export class ParticipantsService {
     status: ParticipantStatus,
     actor: OrganizerAccessActor,
   ): Promise<TripParticipantEntity> {
-    await this.assertTripManager(tripId, actor);
+    await this.organizerAccessService.assertCanManageTrip(await this.getTrip(tripId), actor);
     const participant = await this.participantsRepository.findOne({
       where: { id: participantId, tripId },
       relations: { trip: { city: true }, user: { telegramAccounts: true } },
@@ -263,13 +267,10 @@ export class ParticipantsService {
     }
   }
 
-  private async assertTripManager(
-    tripId: string,
-    actor: OrganizerAccessActor,
-  ): Promise<void> {
+  private async getTrip(tripId: string): Promise<TripEntity> {
     const trip = await this.tripsRepository.findOne({ where: { id: tripId } });
     if (!trip) throw new NotFoundException("Trip not found");
-    await this.organizerAccessService.assertCanManageTrip(trip, actor);
+    return trip;
   }
 
   private async promoteNextWaitlistParticipant(tripId: string): Promise<void> {

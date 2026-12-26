@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { canRegisterOnSite, type ParticipantStatus, type TripDetail } from "@biketrips/domain";
+import { canRegisterOnSite, isPastTrip, type ParticipantStatus, type TripDetail } from "@biketrips/domain";
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
@@ -174,22 +174,20 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
   const city = cities.find((item) => item.id === trip.cityId);
   const tripId = trip.id;
   const coverImage = getTripCardProps(trip).coverImage;
-  const isOrganizer = trip.viewerCapabilities.canManageParticipants;
+  const isPast = isPastTrip(trip);
+  const isOrganizer = trip.viewerCapabilities.canViewPrivate ?? trip.viewerCapabilities.canManageParticipants;
+  const canEdit = !isPast && trip.viewerCapabilities.canEditTrip;
   const recipient = trip.organizer;
-  const canTakeOver = currentUser?.role === "user" && trip.viewerCapabilities.canTakeOver && recipient;
-  const canReviewSource = isOrganizer && trip.hasSourceRevision &&
+  const canTakeOver = !isPast && currentUser?.role === "user" && trip.viewerCapabilities.canTakeOver && recipient;
+  const canReviewSource = canEdit && trip.hasSourceRevision &&
     (currentUser?.role === "admin" || (trip.managementMode === "organizer" && trip.sourceSyncMode !== "locked"));
-  const canRestore = isOrganizer && trip.managementMode === "organizer" && trip.source === "telegram_import" &&
+  const canRestore = canEdit && trip.managementMode === "organizer" && trip.source === "telegram_import" &&
     trip.sourceSyncMode !== "locked" && trip.status === "published";
   const proposal = canReviewSource || canRestore ? await previewTripSourceRevision(tripId) : null;
   const hasParticipantLimit = trip.capacity !== null;
   const placesLeft = Math.max((trip.capacity ?? 0) - trip.confirmedParticipants, 0);
   const waitlist = hasParticipantLimit && placesLeft === 0;
-  const isPast = trip.status === "finished" || new Date(trip.startDateTime).getTime() <= Date.now();
-  const canCancelTrip =
-    isOrganizer &&
-    !isPast &&
-    trip.status !== "cancelled";
+  const canCancelTrip = canEdit && trip.status !== "cancelled";
   const myParticipation = trip.participants.find(
     (participant) => participant.userId === currentUser?.id && participant.status !== "cancelled",
   );
@@ -437,7 +435,7 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
             >
               {isOrganizer ? (
                 <>
-                  <p className={tripDetailsStyles.joinKicker}>Участники</p>
+                  <p className={tripDetailsStyles.joinKicker}>{isPast ? "Поездка завершена" : "Участники"}</p>
                   <p className={tripDetailsStyles.participantCount}>
                     Записались: <strong>{trip.confirmedParticipants}</strong>
                     {hasParticipantLimit ? ` из ${trip.capacity}` : " участников"}
@@ -454,13 +452,15 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
                     updateAction={canCancelTrip ? updateParticipantAction : undefined}
                     notice={participantNotice}
                   />
-                  <LinkButton
-                    className={tripDetailsStyles.joinButton}
-                    href={getTripEditHref(trip, { returnTo: "/", scope: "feed" })}
-                    tone="secondary"
-                  >
-                    Редактировать поездку
-                  </LinkButton>
+                  {canEdit ? (
+                    <LinkButton
+                      className={tripDetailsStyles.joinButton}
+                      href={getTripEditHref(trip, { returnTo: "/", scope: "feed" })}
+                      tone="secondary"
+                    >
+                      Редактировать поездку
+                    </LinkButton>
+                  ) : null}
                   {canCancelTrip ? (
                     <form action={cancelTripAction}>
                       <Button className={tripDetailsStyles.joinButton} tone="danger" type="submit">
@@ -474,7 +474,7 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
               ) : !canRegisterOnSite(trip) ? (
                 <>
                   <ExternalRegistration trip={trip} />
-                  {currentUser?.role === "admin" ? (
+                  {canEdit && currentUser?.role === "admin" ? (
                     <LinkButton
                       className={tripDetailsStyles.joinButton}
                       href={getTripEditHref(trip, { returnTo: "/", scope: "feed" })}

@@ -11,6 +11,8 @@ import {
 const actor = { id: "user-1", role: "user" as const };
 const nativeTrip: TripAccessSubject = {
   id: "trip-1",
+  status: "published",
+  startAt: new Date("2099-01-01"),
   organizerId: "club-1",
   source: "native",
   createdByUserId: "creator-1",

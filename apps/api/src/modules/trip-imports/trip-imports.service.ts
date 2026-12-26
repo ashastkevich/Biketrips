@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
+import { isPastTrip } from "@biketrips/domain";
 import type { ImportRunResult, ImportSourceSummary, ManualAttributionInput, SourceRevisionPreview, OrganizerResolution } from "@biketrips/domain";
 import { matchRide, type ExistingRide } from "./duplicate-match.js";
 import { DataSource, In, Repository, type EntityManager } from "typeorm";
@@ -546,6 +547,7 @@ export class TripImportsService {
         .getOne();
       if (post?.secondary) throw new ConflictException("Выберите основной пост");
       if (!post?.tripId || !post.trip) throw new NotFoundException("Imported trip post not found");
+      if (isPastTrip(post.trip)) throw new ConflictException("Поездка уже прошла");
       if (post.trip.managementMode !== "platform") throw new ConflictException("Поездка уже передана организатору");
       if (organizerId) {
         if (await manager.exists(ImportSourceEntity, { where: { fallbackOrganizerId: organizerId } })) {
@@ -607,6 +609,7 @@ export class TripImportsService {
       if (post?.secondary) throw new ConflictException("Выберите основной пост");
       if (!post?.trip) throw new NotFoundException("Анонс не найден");
       const trip = post.trip;
+      if (isPastTrip(trip)) throw new ConflictException("Поездка уже прошла");
       if (trip.source !== "telegram_import" || trip.managementMode !== "platform") {
         throw new ConflictException("Назначения этой поездки меняет команда организатора");
       }
@@ -959,7 +962,7 @@ export class TripImportsService {
     }
     if (decision === "primary") {
       const previous = await manager.find(ImportedPostEntity, { where: { tripId: target, secondary: false } });
-      if (trip.managementMode !== "platform" || trip.sourceSyncMode !== "automatic" || trip.pendingRevision ||
+      if (isPastTrip(trip) || trip.managementMode !== "platform" || trip.sourceSyncMode !== "automatic" || trip.pendingRevision ||
           !["published","pending_review"].includes(trip.status) ||
           previous.some(p => p.attributionReviewedAt || p.sourceRevision || (!actor && p.matchInfo?.actor))) {
         throw new ConflictException("Сначала проверьте изменения и назначения поездки");

@@ -91,7 +91,9 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
       )
     : [];
   const createdTrips = user
-    ? tripsResult.data.filter((trip) => trip.viewerCapabilities.canEditTrip)
+    ? tripsResult.data.filter(
+        (trip) => trip.viewerCapabilities.canViewPrivate ?? trip.viewerCapabilities.canEditTrip
+      )
     : [];
   const upcomingCreatedTrips = createdTrips
     .filter(

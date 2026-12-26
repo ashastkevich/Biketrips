@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { noIndexMetadata } from "../../../lib/site";
 import { redirect } from "next/navigation";
-import type { TripDetail, UpdateTripInput } from "@biketrips/domain";
+import { isPastTrip, type TripDetail, type UpdateTripInput } from "@biketrips/domain";
 
 import { fallbackCities } from "../../../lib/cities";
 import {
@@ -134,6 +134,7 @@ export default async function EditTripPage({ params, searchParams }: EditTripPag
       </>
     );
   }
+  if (isPastTrip(trip)) redirect(getTripHref(trip));
   if (!user) {
     redirect(`/auth/telegram?returnTo=${encodeURIComponent(`/trips/${tripReference}/edit`)}`);
   }
@@ -142,9 +143,7 @@ export default async function EditTripPage({ params, searchParams }: EditTripPag
   // Admins fill in imported trips while they wait in the moderation queue.
   const isImported = trip.source !== "native";
   const canEdit =
-    new Date(trip.startDateTime).getTime() > Date.now() &&
     trip.status !== "cancelled" &&
-    trip.status !== "finished" &&
     trip.status !== "rejected" &&
     (trip.moderationStatus !== "pending_review" || (isImported && user.role === "admin")) &&
     trip.moderationStatus !== "rejected";

@@ -39,6 +39,17 @@ describe("ParticipantsService", () => {
     });
   });
 
+  it("prevents joining and cancelling after the start before the finish job runs", async () => {
+    const context = createParticipantsService({
+      trips: [createTrip({ startAt: new Date(0) })],
+      participants: [createParticipant({ userId: firstUserId })],
+    });
+    await expect(context.service.joinTrip(tripId, { userId: secondUserId, name: "Alex" }))
+      .rejects.toThrow(BadRequestException);
+    await expect(context.service.cancelForUser(tripId, firstUserId)).rejects.toThrow(BadRequestException);
+    expect(context.participants).toMatchObject([{ userId: firstUserId, status: "confirmed" }]);
+  });
+
   it("confirms a participant when an automatic trip has available places", async () => {
     const context = createParticipantsService({
       trips: [createTrip({ maxParticipants: 2 })],
@@ -577,6 +588,7 @@ function createParticipantsService(
   };
 
   const organizerAccessService = {
+    getTripAccess: vi.fn(async () => ({ canViewPrivate: true })),
     assertCanManageTrip: vi.fn(async () => undefined),
     listTripManagerUserIds: vi.fn(async (trip: TestTrip) =>
       trip.organizer?.userId ? [trip.organizer.userId] : [],
@@ -694,6 +706,7 @@ function createTrip(input: Partial<TestTrip> = {}): TestTrip {
   return {
     id: tripId,
     status: "published",
+    startAt: new Date("2099-01-01"),
     source: "native",
     maxParticipants: null,
     registrationMode: "automatic",
@@ -749,7 +762,7 @@ function deleteMatching<T>(items: T[], predicate: (item: T) => boolean): void {
 type EntityClass =
   typeof UserEntity | typeof TripEntity | typeof TripParticipantEntity | typeof WaitlistEntryEntity;
 
-type TestTrip = Pick<TripEntity, "id" | "status" | "source" | "maxParticipants" | "registrationMode"> & {
+type TestTrip = Pick<TripEntity, "id" | "startAt" | "status" | "source" | "maxParticipants" | "registrationMode"> & {
   organizer?: { userId: string };
 };
 type TestUser = Pick<

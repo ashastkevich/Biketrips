@@ -283,6 +283,15 @@ export const tripSources = ["native", "telegram_import"] as const;
 export type TripSource = (typeof tripSources)[number];
 
 /** Imported trips send riders to the organizer's own sign-up instead of the site. */
+/** The public archive starts at the scheduled start, even before the finish job runs. */
+export function isPastTrip(
+  trip: { status: TripStatus; startAt: Date } | Pick<TripSummary, "status" | "startDateTime">,
+  now = Date.now(),
+): boolean {
+  const start = "startAt" in trip ? trip.startAt : new Date(trip.startDateTime);
+  return trip.status === "finished" || start.getTime() <= now;
+}
+
 export function canRegisterOnSite(trip: Pick<TripSummary, "source">): boolean {
   return trip.source === "native";
 }
@@ -533,6 +542,7 @@ export interface UpdateOrganizerProfileInput {
 }
 
 export interface TripViewerCapabilities {
+  canViewPrivate?: boolean;
   canEditTrip: boolean;
   canManageParticipants: boolean;
   canManageLeaders: boolean;

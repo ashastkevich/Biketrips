@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import type { MouseEvent } from "react";
-import { canRegisterOnSite, type ParticipantStatus, type TripDetail } from "@biketrips/domain";
+import { canRegisterOnSite, isPastTrip, type ParticipantStatus, type TripDetail } from "@biketrips/domain";
 
 import { countPendingRequests, formatPendingRequests } from "../lib/participant-groups";
 import { getTripEditHref, getTripHref, type TripReturnPath } from "../lib/trip-links";
@@ -51,7 +51,8 @@ export function TripDetailsModal({
   const router = useRouter();
   const dialogRef = useRef<HTMLElement>(null);
   const [joined, setJoined] = useState(false);
-  const isOrganizer = trip.viewerCapabilities.canManageParticipants;
+  const isPast = isPastTrip(trip);
+  const isOrganizer = trip.viewerCapabilities.canViewPrivate ?? trip.viewerCapabilities.canManageParticipants;
   // The trip payload already lists participants, so the panel can render the right state
   // immediately; the request below only re-checks it in the background.
   const participationKey = `${currentUserId}:${trip.id}`;
@@ -76,10 +77,9 @@ export function TripDetailsModal({
   const [tripCancellationError, setTripCancellationError] = useState("");
   const [tripCancelled, setTripCancelled] = useState(trip.status === "cancelled");
   const canCancelTrip =
-    isOrganizer &&
-    new Date(trip.startDateTime).getTime() > Date.now() &&
+    trip.viewerCapabilities.canEditTrip &&
+    !isPast &&
     trip.status !== "cancelled" &&
-    trip.status !== "finished" &&
     !tripCancelled;
   const hasParticipantLimit = trip.capacity !== null;
   const pendingRequests = isOrganizer ? countPendingRequests(trip) : 0;
@@ -309,6 +309,8 @@ export function TripDetailsModal({
                   ) : null}
                 </div>
               </>
+            ) : isPast ? (
+              <p className={styles.joinKicker}>Поездка завершена</p>
             ) : !canRegisterOnSite(trip) ? (
               <ExternalRegistration trip={trip} />
             ) : (

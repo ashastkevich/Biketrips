@@ -9,6 +9,7 @@ import {
   Optional,
 } from "@nestjs/common";
 import { InjectDataSource } from "@nestjs/typeorm";
+import { isPastTrip } from "@biketrips/domain";
 import type {
   ClubInvitationPreview,
   TripLeader,
@@ -165,6 +166,7 @@ export class TripLeadersService {
         return this.serializeLeaderInvitation(invitation, trip);
       }
       this.assertPending(invitation);
+      if (isPastTrip(trip)) throw new GoneException("Поездка уже прошла");
       if (invitation.inviteeUserId !== actor.id) {
         throw new ForbiddenException("Приглашение адресовано другому пользователю");
       }
@@ -295,7 +297,7 @@ export class TripLeadersService {
       .where("leader.status IN ('active', 'pending') AND (leader.canManage = true OR leader.isPublic = true)")
       .orderBy("trip.startAt", "ASC")
       .getMany();
-    return leaders.map((leader) => ({
+    return leaders.filter(leader => leader.status !== "pending" || !isPastTrip(leader.trip)).map((leader) => ({
       ...this.serializeLeader(leader),
       trip: serializeTripSummary(leader.trip),
     }));
@@ -312,6 +314,7 @@ export class TripLeadersService {
       });
       if (!locked || locked.status !== "pending") throw new GoneException("Приглашение уже недействительно");
       const trip = await this.lockTrip(manager, locked.tripId!);
+      if (isPastTrip(trip)) throw new GoneException("Поездка уже прошла");
       if (locked.invitedByUserId !== actor.id) await this.assertCanManageLeaders(trip, actor);
       const leader = await manager.findOne(TripLeaderEntity, {
         where: { id: locked.tripLeaderId!, tripId: trip.id, status: "pending" },
@@ -437,7 +440,7 @@ export class TripLeadersService {
       role: "trip_leader",
       organizer: { id: trip.organizerId!, displayName: trip.organizer!.displayName },
       trip: { id: trip.id, title: trip.title },
-      status: invitation.status === "pending" && invitation.expiresAt <= new Date() ? "expired" : invitation.status,
+      status: invitation.status === "pending" && (isPastTrip(trip) || invitation.expiresAt <= new Date()) ? "expired" : invitation.status,
       expiresAt: invitation.expiresAt.toISOString(),
     };
   }

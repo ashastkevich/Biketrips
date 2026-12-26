@@ -13,6 +13,7 @@ import {
   canInviteClubRole,
   canRevokeClubRole,
   getOrganizerCapabilities,
+  isPastTrip,
   type ClubImportOverview,
   type ClubInvitationPreview,
   type SourceSyncMode,
@@ -224,6 +225,7 @@ export class ClubsService {
         lock: { mode: "pessimistic_write" },
       });
       if (!trip) throw new NotFoundException("Поездка не передана клубу");
+      if (isPastTrip(trip)) throw new BadRequestException("Поездка уже прошла");
       const [assessment] = await manager.query("SELECT can_sync FROM club_import_assessment WHERE trip_id = $1", [tripId]);
       if (!assessment || trip.sourceSyncMode !== previous) throw new ConflictException("Обновите список поездок");
       if (mode === "automatic" && !assessment.can_sync) {

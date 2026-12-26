@@ -7,6 +7,7 @@ import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import sharp from "sharp";
 import { DataSource, In, Not, Repository, type EntityManager, type FindOptionsOrder, type FindOptionsRelations, type SelectQueryBuilder } from "typeorm";
 import {
+  isPastTrip,
   slugifyTripTitle,
   type DifficultyLevel,
   type TripStatus,
@@ -355,8 +356,7 @@ export class TripsService {
       .leftJoinAndSelect("participantUser.telegramAccounts", "participantTelegramAccounts")
       .leftJoinAndSelect("trip.routeFiles", "routeFiles")
       .where("trip.moderationStatus = :status", { status: "pending_review" })
-      // Imported announcements that were never reviewed are useless once the ride has started.
-      .andWhere("(trip.source = 'native' OR trip.startAt > :now)", { now: new Date() })
+      .andWhere("trip.startAt > :now AND trip.status <> 'finished'", { now: new Date() })
       .orderBy("trip.submittedForReviewAt", "ASC", "NULLS LAST")
       .getMany();
   }
@@ -393,7 +393,7 @@ export class TripsService {
       includePendingRevision: Boolean(access.canViewPrivate && trip.pendingRevision),
       access: {
         ...access,
-        canTakeOver: (access.isPlatformAdmin || access.membershipRole === "owner" || access.membershipRole === "admin")
+        canTakeOver: !isPastTrip(trip) && (access.isPlatformAdmin || access.membershipRole === "owner" || access.membershipRole === "admin")
           && this.hasConfirmedRecipient(trip)
           && await this.tripsRepository.manager.existsBy(OrganizerMembershipEntity, {
             organizerId: trip.organizerId!, role: "owner", status: "active",
@@ -819,6 +819,7 @@ export class TripsService {
     }
 
     const trip = await this.getBySlugOrId(id);
+    if (isPastTrip(trip)) throw new BadRequestException("Поездка уже прошла");
     if (trip.moderationStatus !== "pending_review") {
       throw new BadRequestException("Trip is not awaiting review");
     }
@@ -1071,6 +1072,7 @@ export class TripsService {
         lock: { mode: "pessimistic_write" },
       });
       if (!trip) throw new NotFoundException("Trip not found");
+      if (isPastTrip(trip)) throw new BadRequestException("Поездка уже прошла");
       if (!trip.organizerId || trip.source !== "telegram_import" || trip.managementMode !== "platform") {
         throw new BadRequestException("Передача управления недоступна");
       }

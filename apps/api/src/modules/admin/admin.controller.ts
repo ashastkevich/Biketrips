@@ -113,7 +113,7 @@ export class AdminController {
       trip: serializeTripDetail(trip, {
         viewerCapabilities: access,
         includeImportSource: true,
-        attributionEditor: trip.managementMode === "platform" ? await this.buildAttributionEditor(trip, true) : null,
+        attributionEditor: access.canEditTrip && trip.managementMode === "platform" ? await this.buildAttributionEditor(trip, true) : null,
       }),
       text: post?.text ?? null,
       reasons: Array.isArray(reasons) ? reasons.filter(item => typeof item === "string") : [],

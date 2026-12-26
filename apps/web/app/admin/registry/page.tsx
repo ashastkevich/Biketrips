@@ -157,7 +157,7 @@ export default async function Registry({ searchParams }: { searchParams: Promise
         <p>Команда организатора сможет редактировать эту поездку и управлять участниками. Изменения из Telegram потребуют подтверждения.</p>
         <form action={transferAction}><Button type="submit" tone="secondary">Подтвердить передачу «{recipient.displayName}»</Button></form>
       </details>}
-      {selected.managed ? <p>Назначения меняет команда организатора.</p> : review.trip.attributionEditor
+      {!review.trip.viewerCapabilities.canEditTrip ? <p>Прошедшая поездка доступна только для просмотра.</p> : selected.managed ? <p>Назначения меняет команда организатора.</p> : review.trip.attributionEditor
         ? <AttributionEditor key={review.trip.attributionEditor.version + selected.id} trip={review.trip} profiles={profiles} filters={link(page).split("?")[1]} /> : <p>Связанный анонс не найден.</p>}
     </section> : null}
     <section className={s.card}>
