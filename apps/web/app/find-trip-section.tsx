@@ -1,5 +1,6 @@
 "use client";
 
+import { trackGoal } from "./lib/metrika";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import type { City, TripDetail } from "@biketrips/domain";
@@ -88,7 +89,13 @@ export function FindTripSection({
           allowAll={filterCitiesLocally}
           onChange={filterCitiesLocally ? setHomeSelectedCity : undefined}
         />
-        <RouteFilterBar value={filters} onChange={setFilters} />
+        <RouteFilterBar
+          value={filters}
+          onChange={(next) => {
+            trackGoal("filter_apply");
+            setFilters(next);
+          }}
+        />
       </div>
 
       {filteredTrips.length > 0 ? (

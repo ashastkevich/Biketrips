@@ -1,5 +1,6 @@
 "use client";
 
+import { trackGoal } from "./lib/metrika";
 import type { City } from "@biketrips/domain";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
@@ -131,6 +132,7 @@ export function CitySelector({
   const [isPending, startTransition] = useTransition();
 
   function selectCity(city: City | null) {
+    trackGoal("city_select");
     document.cookie = city
       ? `${CITY_COOKIE_NAME}=${encodeURIComponent(city.slug)}; Path=/; Max-Age=31536000; SameSite=Lax`
       : `${CITY_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`;

@@ -4,7 +4,7 @@ import { accounts, signIn } from "./fixtures";
 test("admin configures a club channel and pauses its schedule", async ({ page }) => {
   await signIn(page.context(), accounts.platform);
   await page.goto("/admin/imports");
-  const cookie = page.getByRole("button", { name: "Понятно" });
+  const cookie = page.getByRole("button", { name: "Только необходимые" });
   if (await cookie.isVisible()) await cookie.click();
   await page.getByRole("button", { name: "+ Добавить канал" }).click();
   await page.getByLabel("Публичный канал").fill("https://t.me/invalid/999");

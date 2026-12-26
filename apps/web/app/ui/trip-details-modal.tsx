@@ -1,5 +1,6 @@
 "use client";
 
+import { trackGoal } from "../lib/metrika";
 import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -181,6 +182,7 @@ export function TripDetailsModal({
     }
 
     const participation = await response.json() as { status: ParticipantStatus };
+    trackGoal("trip_join");
     setParticipationStatus(participation.status);
     setParticipationLoading(false);
     onJoin?.();

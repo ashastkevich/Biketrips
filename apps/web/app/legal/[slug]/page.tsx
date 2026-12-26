@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
+import { CookieSettings } from "../../cookie-notice";
 import { AppTopbar } from "../../lib/app-topbar";
 import { legalDocuments, legalLinks } from "../legal-documents";
 import styles from "./legal.module.css";
@@ -61,6 +62,7 @@ export default async function LegalPage({ params }: LegalPageProps) {
           </header>
 
           <div className={styles.content}>
+            {slug === "cookies" ? <CookieSettings /> : null}
             {document.sections.map((section) => (
               <section className={styles.section} key={section.title}>
                 <h2>{section.title}</h2>

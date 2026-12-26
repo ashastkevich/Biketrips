@@ -32,7 +32,7 @@ test.afterEach(async ({ page }, testInfo) => {
   for (const [prefix, name, width, height] of captures) {
     await page.setViewportSize({ width, height });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    const cookieButton = page.getByRole("button", { name: "Понятно" });
+    const cookieButton = page.getByRole("button", { name: "Только необходимые" });
     if (await cookieButton.isVisible()) await cookieButton.click();
     if (prefix === "E2E-003") await page.getByRole("heading", { name: "Команда" }).scrollIntoViewIfNeeded();
     if (prefix === "E2E-011") await page.getByRole("link", { name: "Организатор E2E Imported Club ✓" }).scrollIntoViewIfNeeded();
@@ -307,7 +307,7 @@ test("moderation edits leaders inline and cancels unsaved changes", async ({ pag
   for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(card.getByRole("button", { name: /Снять роль основного/ })).toBeVisible();
-    const cookieButton = page.getByRole("button", { name: "Понятно" });
+    const cookieButton = page.getByRole("button", { name: "Только необходимые" });
     if (await cookieButton.isVisible()) await cookieButton.click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }

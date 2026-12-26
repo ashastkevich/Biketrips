@@ -44,8 +44,10 @@
   text-decoration-color: #fff;
 }
 
-.action {
+.actions {
+  display: grid;
   flex: 0 0 auto;
+  gap: 8px;
 }
 
 @media (max-width: 680px) {
@@ -60,7 +62,7 @@
     padding: 14px;
   }
 
-  .action {
+  .actions {
     width: 100%;
   }
 }

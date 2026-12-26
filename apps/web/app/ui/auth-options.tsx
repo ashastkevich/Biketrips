@@ -1,5 +1,6 @@
 "use client";
 
+import { trackGoal } from "../lib/metrika";
 import { useId, useState, type ReactNode } from "react";
 
 import { CloseButton } from "./components";
@@ -63,7 +64,10 @@ export function AuthOptions({ onSelect, onClose }: AuthOptionsProps) {
             disabled={!hasConsent}
             key={provider}
             type="button"
-            onClick={() => onSelect?.(provider)}
+            onClick={() => {
+              trackGoal("login_start");
+              onSelect?.(provider);
+            }}
           >
             <span className={styles.icon}>{icon}</span>
             <span>{label}</span>

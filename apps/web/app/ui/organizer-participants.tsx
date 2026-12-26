@@ -116,7 +116,7 @@ export function OrganizerParticipants({ trip, updateAction, notice }: OrganizerP
   const activeCount = groups.pending.length + groups.confirmed.length + groups.waitlisted.length;
 
   return (
-    <div className={styles.root} id="participants">
+    <div className={`${styles.root} ym-hide-content`} id="participants">
       <ScrollToHash id="participants" />
       {notice ? (
         <p

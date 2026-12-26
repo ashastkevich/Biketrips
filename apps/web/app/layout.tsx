@@ -30,7 +30,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
   return (
     // Smooth scrolling is for in-page anchors; the attribute lets Next turn it off during route changes.
     <html lang="ru" data-scroll-behavior="smooth">
-      <body className={`${fontVariables} typography-theme app-theme`}>
+      <body className={`${fontVariables} typography-theme app-theme ym-disable-keys`}>
         {children}
         <SiteFooter />
         <CookieNotice />

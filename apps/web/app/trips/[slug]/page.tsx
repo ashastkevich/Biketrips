@@ -30,6 +30,7 @@ import { Alert, Button, CapacityIndicator, LinkButton } from "../../ui/component
 import { ExternalRegistration } from "../../ui/external-registration";
 import { JsonLd } from "../../ui/json-ld";
 import { JoinSignInButton } from "../../ui/join-sign-in-button";
+import { JoinSuccessGoal } from "../../ui/join-success-goal";
 import { OrganizerParticipants } from "../../ui/organizer-participants";
 import { TripDetailsCard } from "../../ui/trip-details-card";
 import tripDetailsStyles from "../../ui/trip-details.module.css";
@@ -393,6 +394,7 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
         {query.sourceError ? <Alert title="Не удалось обработать версию" tone="danger">{readQueryValue(query.sourceError)}</Alert> : null}
         {hasFlag(query.joined) && myParticipation ? (
           <Alert title={joinedTitles[myParticipation.status]} tone="success">
+            <JoinSuccessGoal />
             {participationDescriptions[myParticipation.status]}
           </Alert>
         ) : null}

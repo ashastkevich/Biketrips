@@ -73,7 +73,7 @@ export default async function OrganizerPage({ params }: OrganizerPageProps) {
     <>
       <AppTopbar />
 
-      <main className={`shell app-content-shell ${styles.page}`}>
+      <main data-club-profile={profile.kind === "club" ? "" : undefined} className={`shell app-content-shell ${styles.page}`}>
         {hasPublicTrips(profile) ? <JsonLd data={getOrganizerJsonLd(profile)} /> : null}
         <header className={styles.hero}>
           {profile.avatarUrl ? (

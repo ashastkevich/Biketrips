@@ -56,7 +56,7 @@ export function ProfileMenu({ tone = "light", isAdmin = false }: ProfileMenuProp
   }
 
   return (
-    <div className={styles.profileMenu} ref={profileMenuRef}>
+    <div className={classes(styles.profileMenu, "ym-hide-content")} ref={profileMenuRef}>
       <button
         className={classes(styles.profileTrigger, tone === "dark" && styles.profileTriggerDark)}
         type="button"
