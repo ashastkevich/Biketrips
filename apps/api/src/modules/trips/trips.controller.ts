@@ -192,7 +192,7 @@ export class TripsController {
     @Req() request: { user: { id: string; role: "user" | "admin" } | null },
   ) {
     const result = await this.tripsService.getVisibleBySlugOrId(slugOrId, request.user);
-    return serializeTripDetail(result.trip, {
+    const detail = serializeTripDetail(result.trip, {
       includePendingRevision: result.includePendingRevision,
       viewerCapabilities: result.access,
       participantContacts: {
@@ -200,6 +200,14 @@ export class TripsController {
         viewerUserId: request.user?.id,
       },
     });
+    if (result.trip.status === "finished" && !result.access.canViewPrivate) {
+      // Archive pages expose the ride, not the roster or a private GPX download.
+      return {
+        ...detail, participants: [], waitlist: [], moderationComment: null,
+        routeGpxFileName: null, routeGpxDownloadUrl: null,
+      };
+    }
+    return detail;
   }
 
   @Post("with-route-file")

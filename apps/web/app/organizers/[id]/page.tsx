@@ -160,7 +160,7 @@ export default async function OrganizerPage({ params }: OrganizerPageProps) {
 
         {hasPublicTrips(profile) ? (
           <>
-            <TripSection id="organizer-upcoming-title" title="Ближайшие поездки" trips={profile.upcomingTrips} linked>
+            <TripSection id="organizer-upcoming-title" title="Ближайшие поездки" trips={profile.upcomingTrips}>
               <p className={styles.empty}>Новых поездок пока нет — загляните позже.</p>
             </TripSection>
             {profile.pastTrips.length > 0 ? (
@@ -182,14 +182,11 @@ function TripSection({
   id,
   title,
   trips,
-  linked = false,
   children,
 }: {
   id: string;
   title: string;
   trips: TripSummary[];
-  /** Past trip pages are not public, so only upcoming trips link to their page. */
-  linked?: boolean;
   children?: React.ReactNode;
 }) {
   return (
@@ -198,8 +195,12 @@ function TripSection({
       {trips.length > 0 ? (
         <div className={styles.trips}>
           {trips.map((trip) => {
-            const cardProps = getTripCardProps(trip);
-            return <TripCard key={trip.id} {...cardProps} href={linked ? cardProps.href : undefined} />;
+            const { href, ...cardProps } = getTripCardProps(trip);
+            return (
+              <Link key={trip.id} className={styles.tripLink} href={href} aria-label={trip.title}>
+                <TripCard {...cardProps} />
+              </Link>
+            );
           })}
         </div>
       ) : (

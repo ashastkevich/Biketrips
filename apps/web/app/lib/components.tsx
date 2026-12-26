@@ -211,7 +211,7 @@ export function PageHeader({ eyebrow, title, children, actions }: PageHeaderProp
 
 export function getTripCardProps(
   trip: TripSummary & Partial<Pick<TripDetail, "paceMin" | "paceMax">>,
-): TripCardProps {
+): TripCardProps & { href: string } {
   const startDate = new Date(trip.startDateTime);
   const date = startDate.toLocaleDateString("ru-RU", {
     timeZone: DEFAULT_TRIP_TIME_ZONE,

@@ -69,6 +69,10 @@ const tripDetailRelationOrder: FindOptionsOrder<TripEntity> = {
   waitlistEntries: { position: "ASC" },
 };
 
+function isPublicTrip(trip: TripEntity): boolean {
+  return trip.status === "published" || (trip.status === "finished" && trip.moderationStatus === "approved");
+}
+
 function isTripUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
@@ -380,7 +384,7 @@ export class TripsService {
     const trip = await this.getBySlugOrId(slugOrId);
     const access = await this.organizerAccessService.getTripAccess(trip, actor);
 
-    if (trip.status !== "published" && !access.canViewPrivate) {
+    if (!isPublicTrip(trip) && !access.canViewPrivate) {
       throw new NotFoundException("Trip not found");
     }
 
@@ -1269,10 +1273,7 @@ export class TripsService {
     if (!trip) {
       throw new NotFoundException("Cover image not found");
     }
-    // Match the visibility of trip cards on public organizer profiles.
-    const publicCover = trip.status === "published" ||
-      (trip.status === "finished" && trip.moderationStatus === "approved");
-    if (!publicCover && !(await this.organizerAccessService.getTripAccess(trip, actor)).canViewPrivate) {
+    if (!isPublicTrip(trip) && !(await this.organizerAccessService.getTripAccess(trip, actor)).canViewPrivate) {
       throw new NotFoundException("Cover image not found");
     }
     if (!trip.coverImage || !this.isUploadedCoverImageUrl(trip.coverImage)) {

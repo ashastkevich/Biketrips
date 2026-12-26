@@ -86,6 +86,13 @@ async function seed() {
      VALUES ('00000000-0000-4000-8000-000000000301', 'e2e_source', 'E2E Source', $1, $2, 'mixed', false)`,
     [channelId, cityId],
   );
+  await client.query(
+    `INSERT INTO trips (organizer_id, city_id, title, description, start_at, start_location_name,
+                        public_slug, status, moderation_status, source)
+     SELECT id, city_id, 'Архивная поездка ' || kind, 'Описание прошедшей поездки',
+            now() - interval '7 days', 'Старт', 'archive-' || kind, 'finished', 'approved', 'native'
+     FROM organizers WHERE id IN ('00000000-0000-4000-8000-000000000219', '00000000-0000-4000-8000-000000000202')`,
+  );
   const resolution = {
     status: "needs_review",
     organizerId: null,

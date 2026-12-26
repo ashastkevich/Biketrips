@@ -523,6 +523,16 @@ describe("TripsService", () => {
     expect(context.notifications.enqueueTripCancelled).not.toHaveBeenCalled();
   });
 
+  it("opens approved finished trips by slug for guests without private access", async () => {
+    const context = createTripsService({
+      trips: [createTrip({ status: "finished", moderationStatus: "approved", pendingRevision: { title: "Pending" } })],
+    });
+    await expect(context.service.getVisibleBySlugOrId("lesnoy-marshrut", null)).resolves.toMatchObject({
+      trip: { id: tripId }, includePendingRevision: false, access: { canViewPrivate: false },
+    });
+    await expect(context.service.getRouteFileForDownload(tripId)).rejects.toThrow(NotFoundException);
+  });
+
   it("hides an unpublished trip from everyone except its organizer and administrators", async () => {
     const context = createTripsService({
       trips: [createTrip({ status: "draft", moderationStatus: "draft" })],
@@ -886,12 +896,13 @@ describe("TripsService", () => {
     ["draft", "draft"],
     ["pending_review", "pending_review"],
     ["cancelled", "approved"],
-  ] as const)("hides the cover of a %s trip with moderation status %s from guests", async (status, moderationStatus) => {
+  ] as const)("hides the page and cover of a %s trip with moderation status %s from guests", async (status, moderationStatus) => {
     const context = createTripsService({
       trips: [createTrip({ status, moderationStatus, coverImage: `/trips/${tripId}/cover-image?v=123` })],
     });
     await writeStorageFile(coverImagesDirectory, `${tripId}/123-cover.webp`, "cover");
 
+    await expect(context.service.getVisibleBySlugOrId(tripId, null)).rejects.toThrow(NotFoundException);
     await expect(context.service.getCoverImageForDownload(tripId)).rejects.toThrow(NotFoundException);
   });
 

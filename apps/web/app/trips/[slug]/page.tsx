@@ -96,8 +96,8 @@ function isIndexableTrip(trip: TripDetail): boolean {
 }
 
 function getTripSocialImage(trip: TripDetail) {
-  // The API hides covers of trips that are no longer published, so those get the site-wide image.
-  return getSocialImage(trip.status === "published" ? getTripCardProps(trip).coverImage : null, trip.title);
+  const publicCover = trip.status === "published" || (trip.status === "finished" && trip.moderationStatus === "approved");
+  return getSocialImage(publicCover ? getTripCardProps(trip).coverImage : null, trip.title);
 }
 
 function formatTripDate(startDateTime: string): string {
@@ -185,11 +185,11 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
   const hasParticipantLimit = trip.capacity !== null;
   const placesLeft = Math.max((trip.capacity ?? 0) - trip.confirmedParticipants, 0);
   const waitlist = hasParticipantLimit && placesLeft === 0;
+  const isPast = trip.status === "finished" || new Date(trip.startDateTime).getTime() <= Date.now();
   const canCancelTrip =
     isOrganizer &&
-    new Date(trip.startDateTime).getTime() > Date.now() &&
-    trip.status !== "cancelled" &&
-    trip.status !== "finished";
+    !isPast &&
+    trip.status !== "cancelled";
   const myParticipation = trip.participants.find(
     (participant) => participant.userId === currentUser?.id && participant.status !== "cancelled",
   );
@@ -433,7 +433,7 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
           aside={
             <aside
               className={tripDetailsStyles.join}
-              aria-label={isOrganizer ? "Участники поездки" : "Запись на поездку"}
+              aria-label={isOrganizer ? "Участники поездки" : isPast ? "Статус поездки" : "Запись на поездку"}
             >
               {isOrganizer ? (
                 <>
@@ -469,6 +469,8 @@ export default async function TripPage({ params, searchParams }: TripPageProps) 
                     </form>
                   ) : null}
                 </>
+              ) : isPast ? (
+                <p className={tripDetailsStyles.joinKicker}>Поездка завершена</p>
               ) : !canRegisterOnSite(trip) ? (
                 <>
                   <ExternalRegistration trip={trip} />

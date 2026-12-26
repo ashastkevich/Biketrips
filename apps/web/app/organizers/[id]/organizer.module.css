@@ -191,6 +191,19 @@
   gap: 14px;
 }
 
+.tripLink {
+  max-width: 360px;
+  min-width: 0;
+  border-radius: 20px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.tripLink:hover h2,
+.tripLink:focus-visible h2 {
+  text-decoration: underline;
+}
+
 @media (max-width: 680px) {
   .hero {
     align-items: flex-start;

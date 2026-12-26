@@ -63,6 +63,27 @@ describe("TripsController", () => {
     ]);
   });
 
+  it("keeps rosters and GPX files private on public archive pages", async () => {
+    const context = createTripsController();
+    const trip = createTrip();
+    trip.status = "finished";
+    trip.participants = [createParticipant()];
+    trip.routeFiles = [{ originalName: "route.gpx" } as TripEntity["routeFiles"][number]];
+    trip.waitlistEntries = [{ userId: "user-3", position: 1 } as TripEntity["waitlistEntries"][number]];
+    context.tripsService.getVisibleBySlugOrId.mockResolvedValue({
+      trip, includePendingRevision: false, access: createAccess(false),
+    });
+    await expect(context.controller.get(tripId, { user: null })).resolves.toMatchObject({
+      confirmedParticipants: 1, participants: [], waitlist: [], routeGpxFileName: null, routeGpxDownloadUrl: null,
+    });
+    context.tripsService.getVisibleBySlugOrId.mockResolvedValue({
+      trip, includePendingRevision: false, access: createAccess(true),
+    });
+    await expect(context.controller.get(tripId, { user: { id: "user-1", role: "user" } })).resolves.toMatchObject({
+      participants: [{ userId: "user-2" }], waitlist: [{ userId: "user-3" }], routeGpxFileName: "route.gpx",
+    });
+  });
+
   it("hides participant contacts from viewers who do not manage the trip", async () => {
     const context = createTripsController();
     const trip = {
