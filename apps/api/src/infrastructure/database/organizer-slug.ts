@@ -1,10 +1,8 @@
-import { slugifyTripTitle } from "@biketrips/domain";
+import { isOrganizerSlug, slugifyTripTitle } from "@biketrips/domain";
 import { EventSubscriber, type EntityManager, type EntitySubscriberInterface, type InsertEvent, type UpdateEvent } from "typeorm";
 
 import { OrganizerEntity } from "./entities/organizer.entity.js";
 import { UserEntity } from "./entities/user.entity.js";
-
-export const organizerUuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 // Reserve old names too, so a shared link can never be taken over by a different organizer.
 export async function assignOrganizerSlug(
@@ -16,7 +14,7 @@ export async function assignOrganizerSlug(
 ): Promise<string> {
   const prefix = kind === "club" ? "club" : "organizer";
   const title = slugifyTripTitle(name) || prefix;
-  const base = title === "me" || organizerUuid.test(title) ? `${prefix}-${title}` : title;
+  const base = isOrganizerSlug(title) ? title : `${prefix}-${title}`;
   for (let suffix = 1; ; suffix++) {
     const slug = suffix === 1 ? base : `${base}-${suffix}`;
     const rows = await manager.query(

@@ -50,6 +50,7 @@ export const storyTrips: TripDetail[] = [
     importedOrganizer: null,
     organizer: {
       id: "demo-organizer-1",
+      slug: "ridemate-moscow",
       displayName: "RideMate Moscow",
       isVerified: true,
       kind: "person",
@@ -133,6 +134,7 @@ export const storyTrips: TripDetail[] = [
     importedOrganizer: null,
     organizer: {
       id: "demo-organizer-2",
+      slug: "severnyy-veloklub",
       displayName: "Северный велоклуб",
       isVerified: false,
       kind: "person",
@@ -199,6 +201,7 @@ export const storyTrips: TripDetail[] = [
     importedOrganizer: null,
     organizer: {
       id: "demo-organizer-1",
+      slug: "ridemate-moscow",
       displayName: "RideMate Moscow",
       isVerified: true,
       kind: "person",

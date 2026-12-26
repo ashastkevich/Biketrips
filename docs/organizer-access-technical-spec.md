@@ -458,7 +458,7 @@ interface OrganizerAccessService {
 | --- | --- | --- |
 | `GET` | `/me/organizers` | Личный профиль и клубы с активными membership roles |
 | `POST` | `/organizers/clubs` | Создать клуб; актор становится owner |
-| `GET` | `/organizers/:id` | Публичный профиль без служебных данных |
+| `GET` | `/organizers/:slug` | Публичный профиль без служебных данных |
 | `PATCH` | `/organizers/:id` | Owner/admin; обновление разрешённых полей профиля |
 | `POST` | `/organizers/:id/archive` | Owner, recent reauthentication |
 | `GET` | `/organizers/:id/trips` | Поездки в области роли; owner/admin все, trip_organizer свои |

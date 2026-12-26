@@ -56,11 +56,11 @@ async function moderationAction(formData: FormData) {
 /** Who the trip is attributed to: a club or a person, never the source channel. */
 function OrganizerFact({ trip }: { trip: TripDetail }) {
   const organizer = describeTripOrganizer(trip.organizer);
-  if (!organizer.id) return <>{organizer.displayName}</>;
+  if (!trip.organizer?.slug) return <>{organizer.displayName}</>;
   const username = trip.importedOrganizer?.telegramUsername;
   return (
     <>
-      <Link href={getOrganizerHref(trip.organizer ?? organizer.id)} target="_blank">
+      <Link href={getOrganizerHref(trip.organizer.slug)} target="_blank">
         {organizer.displayName}
       </Link>
       {organizer.kindLabel ? ` · ${organizer.kindLabel}` : null}
@@ -120,9 +120,9 @@ function LeadersFact({ trip }: { trip: TripDetail }) {
       {leaders.map((leader, index) => (
         <span key={leader.id}>
           {index > 0 ? ", " : null}
-          <Link href={getOrganizerHref(leader)} target="_blank">
+          {leader.slug ? <Link href={getOrganizerHref(leader.slug)} target="_blank">
             {leader.displayName}
-          </Link>
+          </Link> : leader.displayName}
           {leader.isPrimary ? " · основной" : null}
         </span>
       ))}

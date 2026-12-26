@@ -186,7 +186,7 @@ export type ClaimStatus = (typeof claimStatuses)[number];
 
 export interface OrganizerClaimRequest {
   id: string;
-  organizer: { id: string; displayName: string; kind: "person" | "club" };
+  organizer: { id: string; slug?: string; displayName: string; kind: "person" | "club" };
   method: OrganizerClaimMethod;
   status: ClaimStatus;
   provider: string | null;
@@ -322,6 +322,11 @@ const cyrillicTransliteration: Record<string, string> = {
   ю: "yu",
   я: "ya",
 };
+
+export function isOrganizerSlug(value: string): boolean {
+  return value !== "me" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value) &&
+    !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value);
+}
 
 export function slugifyTripTitle(title: string): string {
   return title
@@ -558,6 +563,7 @@ export type AttributionOptionRef =
  * importer never promotes them on its own, a moderator may do it deliberately.
  */
 export interface AttributionOption {
+  organizerSlug?: string;
   ref: AttributionOptionRef;
   kind: "club" | "person";
   displayName: string;
@@ -587,6 +593,7 @@ export interface ImportRegistry {
   }[];
   profiles: {
     id: string;
+    slug: string;
     name: string;
     kind: "club" | "person";
     claimed: boolean;

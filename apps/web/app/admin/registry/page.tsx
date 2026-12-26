@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getCurrentUser, getImportRegistry, getRegistryReview, mergeOrganizer, takeOverTrip } from "../../lib/api";
+import { getOrganizerHref } from "../../lib/organizer-links";
 import { AppTopbar } from "../../lib/app-topbar";
 import { clearReauthToken, readReauthToken } from "../../lib/reauth-cookie";
 import { attributionStatusLabels, formatDateTime, tripStatusLabels } from "../../lib/labels";
@@ -183,7 +184,7 @@ export default async function Registry({ searchParams }: { searchParams: Promise
       <p className={s.muted}>Найдено · {count}</p>
       <ul className={s.list}>
         {people ? filtered.slice(start, start + 15).map(p => <li className={s.item} key={p.id}>
-          <div><Link className={s.link} href={"/organizers/" + p.id}>{label(p)}</Link>
+          <div><Link className={s.link} href={getOrganizerHref(p.slug)}>{label(p)}</Link>
             <p>{p.kind === "person" ? "Человек" : "Клуб"} · {p.claimed ? "Есть владелец" : "Без владельца"} · Поездок {p.trips} · Ведущий {p.leads}</p>
           </div>
           {p.requests ? <Link className={s.link} href={"/admin/claims#" + p.id}>Проверить заявки · {p.requests}</Link>

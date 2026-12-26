@@ -329,8 +329,8 @@ export class BikeTripsApiClient {
   }
 
   /** Public organizer page: always anonymous, it never depends on who is looking. */
-  async getOrganizerProfile(id: string): Promise<OrganizerProfile> {
-    return this.get<OrganizerProfile>(`/organizers/${encodeURIComponent(id)}`);
+  async getOrganizerProfile(slug: string): Promise<OrganizerProfile> {
+    return this.get<OrganizerProfile>(`/organizers/${encodeURIComponent(slug)}`);
   }
 
   async getMyOrganizerProfile(): Promise<OrganizerProfile> {

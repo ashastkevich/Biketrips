@@ -80,7 +80,7 @@ export function ClubImportPanel({ overview, clubId, clubSlug, channelAction }: {
         </p>
       ) : null}
       <div className={styles.actions}>
-        <LinkButton href={getOrganizerHref({ id: clubId, slug: clubSlug })} tone="secondary">Открыть расписание клуба</LinkButton>
+        {clubSlug ? <LinkButton href={getOrganizerHref(clubSlug)} tone="secondary">Открыть расписание клуба</LinkButton> : null}
       </div>
     </section>
   );

@@ -38,7 +38,7 @@ describe("getTripJsonLd", () => {
       organizer: {
         "@type": "Person",
         name: "RideMate Moscow",
-        url: "https://biketrips.ru/organizers/demo-organizer-1",
+        url: "https://biketrips.ru/organizers/ridemate-moscow",
       },
       maximumAttendeeCapacity: 14,
       remainingAttendeeCapacity: 6,

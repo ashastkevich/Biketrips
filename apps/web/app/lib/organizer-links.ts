@@ -1,10 +1,14 @@
-import type { OrganizerProfile } from "@biketrips/domain";
+import { isOrganizerSlug, type OrganizerProfile } from "@biketrips/domain";
 
 import { DEFAULT_TRIP_TIME_ZONE } from "./trip-time";
 
-export function getOrganizerHref(organizer: string | { id: string; slug?: string }): string {
-  const organizerId = typeof organizer === "string" ? organizer : organizer.slug || organizer.id;
-  return `/organizers/${encodeURIComponent(organizerId)}`;
+export function getOrganizerHref(slug: string): string {
+  if (!isOrganizerSlug(slug)) throw new Error("Invalid organizer slug");
+  return `/organizers/${slug}`;
+}
+
+export function getOrganizerClaimHref(slug: string): string {
+  return `${getOrganizerHref(slug)}/claim`;
 }
 
 /** Profiles with no public trips stay reachable by link but are kept out of search results. */

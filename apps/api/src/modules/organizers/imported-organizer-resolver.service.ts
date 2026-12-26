@@ -286,6 +286,11 @@ export class ImportedOrganizerResolverService {
       });
     });
 
+    const slugs = new Map(organizers.map(profile => [profile.id, profile.publicSlug]));
+    for (const option of options) {
+      const slug = option.organizerId && slugs.get(option.organizerId);
+      if (slug) option.organizerSlug = slug;
+    }
     return options;
   }
 

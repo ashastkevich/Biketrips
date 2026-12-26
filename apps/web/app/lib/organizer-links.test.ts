@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { describeOrganizer, formatOrganizingSince, getOrganizerHref, hasPublicTrips } from "./organizer-links";
+import { describeOrganizer, formatOrganizingSince, getOrganizerClaimHref, getOrganizerHref, hasPublicTrips } from "./organizer-links";
 
 describe("organizer links", () => {
   it("builds the public organizer page link", () => {
-    expect(getOrganizerHref({ id: "club-1", slug: "velo-yozh" })).toBe("/organizers/velo-yozh");
-    expect(getOrganizerHref("4f6a2c1e-0b7d-4c55-9a51-1f2e3d4c5b6a")).toBe(
-      "/organizers/4f6a2c1e-0b7d-4c55-9a51-1f2e3d4c5b6a",
-    );
+    expect(getOrganizerHref("velo-yozh")).toBe("/organizers/velo-yozh");
+    expect(getOrganizerClaimHref("anna")).toBe("/organizers/anna/claim");
+    for (const invalid of ["4f6a2c1e-0b7d-4c55-9a51-1f2e3d4c5b6a", "me", "", "../admin"]) {
+      expect(() => getOrganizerHref(invalid)).toThrow();
+      expect(() => getOrganizerClaimHref(invalid)).toThrow();
+    }
   });
 
   it("formats the organizing start as a genitive month and year", () => {

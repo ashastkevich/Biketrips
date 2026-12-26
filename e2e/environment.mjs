@@ -93,6 +93,15 @@ async function seed() {
             now() - interval '7 days', 'Старт', 'archive-' || kind, 'finished', 'approved', 'native'
      FROM organizers WHERE id IN ('00000000-0000-4000-8000-000000000219', '00000000-0000-4000-8000-000000000202')`,
   );
+  // Raw SQL fixtures bypass the TypeORM slug subscriber.
+  await client.query(`
+    WITH profiles AS (
+      UPDATE organizers SET public_slug = trim(both '-' FROM regexp_replace(lower(display_name), '[^a-z0-9]+', '-', 'g'))
+      WHERE display_name LIKE 'E2E %' AND kind IN ('club', 'person')
+      RETURNING id, public_slug
+    )
+    INSERT INTO organizer_slugs (organizer_id, slug) SELECT id, public_slug FROM profiles
+  `);
   const resolution = {
     status: "needs_review",
     organizerId: null,

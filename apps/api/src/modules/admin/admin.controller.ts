@@ -86,7 +86,7 @@ export class AdminController {
         ORDER BY (i.extraction IS NOT NULL) DESC, (i.source_id=t.import_source_id) DESC, i.posted_at DESC, i.id DESC LIMIT 1) p ON true
       WHERE t.source='telegram_import' ORDER BY pending DESC, t.start_at DESC, t.id`);
     const profiles = await this.dataSource.query(`
-      SELECT o.id, o.display_name AS name, o.kind, o.is_claimed AS claimed, o.telegram_username AS handle, c.name AS city,
+      SELECT o.id, o.public_slug AS slug, o.display_name AS name, o.kind, o.is_claimed AS claimed, o.telegram_username AS handle, c.name AS city,
         (SELECT count(*)::int FROM trips t WHERE t.organizer_id=o.id) AS trips,
         (SELECT count(*)::int FROM trip_leaders l WHERE l.person_organizer_id=o.id AND l.status='active') AS leads,
         (SELECT count(*)::int FROM organizer_claim_requests r WHERE r.organizer_id=o.id AND r.status='pending'
@@ -165,7 +165,7 @@ export class AdminController {
   private currentAssignments(trip: TripEntity, options: AttributionOption[]): AttributionOption[] {
     const known = new Set(options.map((option) => option.organizerId).filter(Boolean));
     const extra: AttributionOption[] = [];
-    const add = (profile: { id: string; displayName: string; kind: string } | null | undefined) => {
+    const add = (profile: { id: string; publicSlug?: string | null; displayName: string; kind: string } | null | undefined) => {
       if (!profile || profile.id === trip.importSource?.fallbackOrganizerId || known.has(profile.id) || profile.kind === "channel") return;
       known.add(profile.id);
       extra.push({
@@ -176,6 +176,7 @@ export class AdminController {
         role: "assigned",
         isContact: false,
         organizerId: profile.id,
+        organizerSlug: profile.publicSlug ?? undefined,
       });
     };
     add(trip.organizer);

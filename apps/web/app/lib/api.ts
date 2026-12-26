@@ -1,3 +1,4 @@
+import { isOrganizerSlug } from "@biketrips/domain";
 import { ApiClientError, BikeTripsApiClient } from "@biketrips/api-client";
 import jwt from "jsonwebtoken";
 import { cookies } from "next/headers";
@@ -388,10 +389,11 @@ export async function updateParticipantStatus(
 
 // Anonymous and cached per request so generateMetadata and the page share one API call.
 export const getOrganizerProfile = cache(
-  async (organizerId: string): Promise<DataResult<OrganizerProfile | null>> => {
+  async (slug: string): Promise<DataResult<OrganizerProfile | null>> => {
+    if (!isOrganizerSlug(slug)) return { data: null, source: "not_found" };
     try {
       const client = createPublicClient(0);
-      return { data: await client.getOrganizerProfile(organizerId), source: "api" };
+      return { data: await client.getOrganizerProfile(slug), source: "api" };
     } catch (error) {
       if (error instanceof ApiClientError && error.status === 404) {
         return { data: null, source: "not_found" };

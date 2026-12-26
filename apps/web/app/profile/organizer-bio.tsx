@@ -17,7 +17,7 @@ export function OrganizerBio({
   initialBio,
   action,
 }: {
-  organizerHref: string;
+  organizerHref: string | null;
   initialBio: string;
   action: (state: OrganizerBioState, formData: FormData) => Promise<OrganizerBioState>;
 }) {
@@ -56,7 +56,7 @@ export function OrganizerBio({
 
       <p className={styles.organizerPageHint}>
         Её видят все посетители сайта, даже без регистрации: имя, город, описание и ваши поездки.
-        Контакты на ней не показываются. <Link className={styles.inlineLink} href={organizerHref}>Открыть страницу</Link>
+        Контакты на ней не показываются. {organizerHref ? <Link className={styles.inlineLink} href={organizerHref}>Открыть страницу</Link> : null}
       </p>
 
       {editing ? (

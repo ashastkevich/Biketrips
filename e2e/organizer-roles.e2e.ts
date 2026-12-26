@@ -239,8 +239,9 @@ test("E2E-009 claims an imported club through verified Telegram ownership", asyn
   const importedClubId = "00000000-0000-4000-8000-000000000201";
   await as(page, accounts.claimant);
   await page.setViewportSize({ width: 360, height: 800 });
-  await page.goto(`/organizers/${importedClubId}`);
+  await page.goto("/organizers/e2e-imported-club");
   const offer = page.getByRole("link", { name: "Это мой клуб — получить управление" });
+  await expect(offer).toHaveAttribute("href", "/organizers/e2e-imported-club/claim");
   await expect(offer).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await offer.click();
@@ -261,14 +262,14 @@ test("E2E-009 claims an imported club through verified Telegram ownership", asyn
     organizer: expect.objectContaining({ id: importedClubId, isVerified: true }),
     membershipRole: "owner",
   }));
-  const profile = await api<{ isVerified: boolean; isClaimable: boolean }>(accounts.claimant, `/organizers/${importedClubId}`);
+  const profile = await api<{ isVerified: boolean; isClaimable: boolean }>(accounts.claimant, "/organizers/e2e-imported-club");
   expect(profile).toMatchObject({ isVerified: true, isClaimable: false });
 });
 
 test("owner approves a request for trip organizer access", async ({ page }) => {
   const id = "00000000-0000-4000-8000-000000000201";
   await as(page, accounts.participant);
-  await page.goto(`/organizers/${id}/claim`);
+  await page.goto("/organizers/e2e-imported-club/claim");
   await page.getByLabel("Сообщение владельцу").fill("Хочу проводить поездки");
   await page.getByRole("button", { name: "Запросить доступ" }).click();
   await expect(page.getByText("Запрос доступа сохранён")).toBeVisible();
@@ -420,7 +421,7 @@ async function attributeImportedPost(page: Page, title: string): Promise<void> {
 test("claims a public group using only the description", async ({ page }) => {
   const id = "00000000-0000-4000-8000-000000000219";
   await as(page, accounts.participant);
-  await page.goto(`/organizers/${id}/claim`);
+  await page.goto("/organizers/e2e-group-club/claim");
   await expect(page.getByRole("heading", { name: "Подтвердите управление группой" })).toBeVisible();
   await expect(page.getByRole("link", { name: "@e2e_group" })).toHaveAttribute("href", "https://t.me/e2e_group");
   await expect(page.getByText(/свежего анонса/)).toHaveCount(0);

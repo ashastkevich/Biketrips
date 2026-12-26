@@ -18,7 +18,7 @@ import {
   withdrawTripReview,
 } from "../lib/api";
 import { fallbackCities } from "../lib/cities";
-import { getOrganizerHref } from "../lib/organizer-links";
+import { getOrganizerClaimHref, getOrganizerHref } from "../lib/organizer-links";
 import { Badge } from "../ui/components";
 import { OrganizerBio, type OrganizerBioState } from "./organizer-bio";
 import { getOrganizerTripState } from "./organizer-trip-state";
@@ -190,7 +190,7 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
 
             {organizerProfile ? (
               <OrganizerBio
-                organizerHref={getOrganizerHref(organizerProfile)}
+                organizerHref={organizerProfile.slug ? getOrganizerHref(organizerProfile.slug) : null}
                 initialBio={organizerProfile.bio ?? ""}
                 action={updateOrganizerBioAction}
               />
@@ -199,7 +199,7 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
             {user ? <section className={styles.card} aria-labelledby="organizer-access-title">
               <div className={styles.cardHeading}><div><p className={styles.sectionLabel}>Организаторская работа</p><h2 id="organizer-access-title">Клубы, ведущие поездки и заявки</h2></div></div>
               <p><Link className={styles.adminLink} href="/clubs">Мои клубы</Link> · <Link className={styles.adminLink} href="/leading">Где я ведущий</Link></p>
-              {claimRequests.length ? <ul>{claimRequests.map((request) => <li key={request.id}><Link href={`/organizers/${request.organizer.id}/claim`}>{request.organizer.displayName}</Link> — {request.status === "pending" ? "на проверке" : request.status === "approved" ? "подтверждена" : request.status === "rejected" ? "отклонена" : "отменена"}{request.decisionComment ? `: ${request.decisionComment}` : ""}</li>)}</ul> : <p>Заявок на подтверждение профиля или доступ к клубу пока нет.</p>}
+              {claimRequests.length ? <ul>{claimRequests.map((request) => <li key={request.id}>{request.organizer.slug ? <Link href={getOrganizerClaimHref(request.organizer.slug)}>{request.organizer.displayName}</Link> : request.organizer.displayName} — {request.status === "pending" ? "на проверке" : request.status === "approved" ? "подтверждена" : request.status === "rejected" ? "отклонена" : "отменена"}{request.decisionComment ? `: ${request.decisionComment}` : ""}</li>)}</ul> : <p>Заявок на подтверждение профиля или доступ к клубу пока нет.</p>}
             </section> : null}
 
             <section className={styles.card} aria-labelledby="created-trips-title">

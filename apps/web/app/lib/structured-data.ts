@@ -20,7 +20,7 @@ function describeOrganizer(organizer: TripOrganizer): JsonLd {
   return {
     "@type": organizer.kind === "person" ? "Person" : "Organization",
     name: organizer.displayName,
-    url: absoluteUrl(getOrganizerHref(organizer)),
+    ...(organizer.slug ? { url: absoluteUrl(getOrganizerHref(organizer.slug)) } : {}),
   };
 }
 
@@ -130,7 +130,7 @@ export function getCityJsonLd(city: City): JsonLd[] {
 }
 
 export function getOrganizerJsonLd(profile: Pick<OrganizerProfile, "id" | "slug" | "displayName">): JsonLd[] {
-  return [breadcrumbs([homeCrumb, { name: profile.displayName, path: getOrganizerHref(profile) }])];
+  return profile.slug ? [breadcrumbs([homeCrumb, { name: profile.displayName, path: getOrganizerHref(profile.slug) }])] : [];
 }
 
 /** JSON for a <script> body: "<" is escaped so text from trips cannot close the tag. */

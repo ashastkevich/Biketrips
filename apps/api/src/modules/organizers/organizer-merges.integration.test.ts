@@ -66,7 +66,8 @@ describeDatabase("OrganizerMergesService PostgreSQL integration", () => {
     expect(second.publicSlug).toBe("velo-yozh-2");
     first.displayName = "Колёса";
     await dataSource.getRepository(OrganizerEntity).save(first);
-    for (const reference of [first.id, "velo-yozh", "kolyosa"]) {
+    await expect(profiles.get(first.id)).rejects.toThrow("Organizer not found");
+    for (const reference of ["velo-yozh", "kolyosa"]) {
       await expect(profiles.get(reference)).resolves.toMatchObject({ id: first.id, publicSlug: "kolyosa" });
     }
     await expect(profiles.get("velo-yozh-2")).resolves.toMatchObject({ id: second.id });
@@ -88,7 +89,8 @@ describeDatabase("OrganizerMergesService PostgreSQL integration", () => {
     await expect(profiles.get("ivan-petrov-2")).resolves.toMatchObject({ id: person.id, publicSlug: "ivan-yozh" });
     person.userId = (await createUser("Пётр Соколов")).id;
     await repository.save(person);
-    for (const reference of [person.id, "ivan-yozh", "pyotr-sokolov"]) {
+    await expect(profiles.get(person.id)).rejects.toThrow("Organizer not found");
+    for (const reference of ["ivan-yozh", "pyotr-sokolov"]) {
       await expect(profiles.get(reference)).resolves.toMatchObject({ id: person.id, publicSlug: "pyotr-sokolov" });
     }
     await expect(profiles.get("ivan-petrov")).resolves.toMatchObject({ kind: "club" });
@@ -108,7 +110,7 @@ describeDatabase("OrganizerMergesService PostgreSQL integration", () => {
     expect(merged.archivedAt).not.toBeNull();
     const publicProfiles = new OrganizersService(dataSource.getRepository(OrganizerEntity), dataSource.getRepository(TripEntity));
     await expect(publicProfiles.get("duplicate")).resolves.toMatchObject({ id: target.id, publicSlug: "canonical-club" });
-    await expect(publicProfiles.get(source.id)).resolves.toMatchObject({ id: target.id, displayName: target.displayName });
+    await expect(publicProfiles.get(source.id)).rejects.toThrow("Organizer not found");
     expect(await dataSource.getRepository(AuditEventEntity).count({ where: [
       { organizerId: source.id, action: "organizer.merged" }, { organizerId: target.id, action: "organizer.merge_received" },
     ] })).toBe(2);

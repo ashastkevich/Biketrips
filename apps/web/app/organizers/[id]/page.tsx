@@ -9,6 +9,7 @@ import { getTripCardProps } from "../../lib/components";
 import {
   describeOrganizer,
   formatOrganizingSince,
+  getOrganizerClaimHref,
   getOrganizerHref,
   hasPublicTrips,
 } from "../../lib/organizer-links";
@@ -34,11 +35,11 @@ export async function generateMetadata({ params }: OrganizerPageProps): Promise<
   }
 
   const profile = result.data;
-  if (!profile) notFound();
+  if (!profile?.slug) notFound();
 
   const title = `${profile.displayName} — организатор велопоездок`;
   const description = describeOrganizer(profile);
-  const canonical = getOrganizerHref(profile);
+  const canonical = getOrganizerHref(profile.slug);
 
   return {
     title,
@@ -59,9 +60,9 @@ export default async function OrganizerPage({ params }: OrganizerPageProps) {
   }
 
   const profile = result.data;
-  if (!profile) notFound();
+  if (!profile?.slug) notFound();
 
-  if (profile.slug && id !== profile.slug) redirect(getOrganizerHref(profile));
+  if (id !== profile.slug) redirect(getOrganizerHref(profile.slug));
 
   const inClub = profile.kind === "club" && !profile.isClaimable && !profile.accessUnavailable &&
     (await getOrganizerContexts()).some((context) => context.organizer.id === profile.id);
@@ -110,19 +111,19 @@ export default async function OrganizerPage({ params }: OrganizerPageProps) {
               <p>Управляйте страницей и командой клуба. Продолжайте публиковать анонсы в Telegram.
                 Подключение клуба сохранит импорт и привычный способ записи.</p>
             </div>
-            <Link className={styles.claimLink} href={`/organizers/${profile.id}/claim`}>
+            <Link className={styles.claimLink} href={getOrganizerClaimHref(profile.slug)}>
               Это мой клуб — получить управление
             </Link>
           </section>
         ) : profile.isClaimable ? (
           <section className={styles.claim}>
             <p>Профиль создан по анонсам поездок. Отправьте заявку на ручную проверку.{profile.canVerifyTelegram ? " Также доступна проверка через Telegram." : ""}</p>
-            <Link className={styles.claimLink} href={`/organizers/${profile.id}/claim`}>Это мой профиль</Link>
+            <Link className={styles.claimLink} href={getOrganizerClaimHref(profile.slug)}>Это мой профиль</Link>
           </section>
         ) : profile.kind === "club" && !profile.accessUnavailable && !inClub ? (
           <section className={styles.claim}>
             <p>Вы работаете с этим клубом? Владелец может пригласить вас в команду; также можно отправить запрос на доступ.</p>
-            <Link className={styles.claimLink} href={`/organizers/${profile.id}/claim`}>Запросить доступ к клубу</Link>
+            <Link className={styles.claimLink} href={getOrganizerClaimHref(profile.slug)}>Запросить доступ к клубу</Link>
           </section>
         ) : null}
 

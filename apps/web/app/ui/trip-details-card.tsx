@@ -48,8 +48,8 @@ function TelegramIcon() {
 }
 
 function OrganizerLink({ organizer }: { organizer: TripOrganizer }) {
-  return (
-    <Link className={styles.organizer} href={getOrganizerHref(organizer)}>
+  const content = (
+    <>
       <span className={styles.organizerAvatar} aria-hidden="true">
         {organizer.displayName.replace(/^@/, "").slice(0, 1)}
       </span>
@@ -60,8 +60,11 @@ function OrganizerLink({ organizer }: { organizer: TripOrganizer }) {
           {organizer.isVerified ? <i title="Проверенный организатор">✓</i> : null}
         </strong>
       </span>
-    </Link>
+    </>
   );
+  return organizer.slug
+    ? <Link className={styles.organizer} href={getOrganizerHref(organizer.slug)}>{content}</Link>
+    : <div className={styles.organizer}>{content}</div>;
 }
 
 function UnknownOrganizer() {
@@ -260,7 +263,7 @@ export const TripDetailsCard = forwardRef<HTMLElement, TripDetailsCardProps>(
               </div>
             )}
             {trip.leaders.some((leader) => leader.status === "active" && leader.isPublic) ? <div className={styles.source}>
-              <span>Ведущие: {trip.leaders.filter((leader) => leader.status === "active" && leader.isPublic).map((leader, index, visible) => <span key={leader.id}><Link href={getOrganizerHref(leader.personOrganizerSlug ?? leader.personOrganizerId)}>{leader.displayName}</Link>{index < visible.length - 1 ? ", " : ""}</span>)}</span>
+              <span>Ведущие: {trip.leaders.filter((leader) => leader.status === "active" && leader.isPublic).map((leader, index, visible) => <span key={leader.id}>{leader.personOrganizerSlug ? <Link href={getOrganizerHref(leader.personOrganizerSlug)}>{leader.displayName}</Link> : leader.displayName}{index < visible.length - 1 ? ", " : ""}</span>)}</span>
             </div> : null}
           </div>
 

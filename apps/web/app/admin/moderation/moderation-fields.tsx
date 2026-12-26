@@ -109,8 +109,8 @@ export function ModerationFields({
               </select>
               {current ? (
                 <small>{organizer}</small>
-              ) : chosen?.organizerId ? (
-                <a href={getOrganizerHref(chosen.organizerId)} target="_blank" rel="noreferrer">
+              ) : chosen?.organizerSlug ? (
+                <a href={getOrganizerHref(chosen.organizerSlug)} target="_blank" rel="noreferrer">
                   Открыть профиль
                 </a>
               ) : null}
@@ -124,8 +124,8 @@ export function ModerationFields({
                 .map((person) => (
                   <span className={styles.leaderRow} key={person.ref}>
                     <input type="hidden" name="leaderRefs" value={person.ref} />
-                    {person.organizerId ? (
-                      <a href={getOrganizerHref(person.organizerId)} target="_blank" rel="noreferrer">
+                    {person.organizerSlug ? (
+                      <a href={getOrganizerHref(person.organizerSlug)} target="_blank" rel="noreferrer">
                         {person.displayName}
                       </a>
                     ) : (

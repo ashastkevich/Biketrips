@@ -39,9 +39,9 @@ export class OrganizersController {
   }
 
   /** Public: no authentication, and the response never includes contacts. */
-  @Get(":id")
-  async get(@Param("id") id: string): Promise<OrganizerProfile> {
-    return this.toProfile(await this.organizersService.get(id));
+  @Get(":slug")
+  async get(@Param("slug") slug: string): Promise<OrganizerProfile> {
+    return this.toProfile(await this.organizersService.get(slug));
   }
 
   private async toProfile(organizer: OrganizerEntity): Promise<OrganizerProfile> {

@@ -724,6 +724,7 @@ export class OrganizerClaimsService {
       id: request.id,
       organizer: {
         id: request.organizer.id,
+        slug: request.organizer.publicSlug ?? undefined,
         displayName: request.organizer.displayName,
         kind: request.organizer.kind === "person" ? "person" : "club",
       },

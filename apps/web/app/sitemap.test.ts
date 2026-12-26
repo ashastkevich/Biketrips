@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("./lib/api", () => ({
   getPublicTrips: vi.fn(async () => ({
     data: [
+      { id: "trip-3", slug: "old-ride", organizerId: "missing-slug", cityId: "city-moscow" },
       { id: "trip-1", slug: "evening-ride", organizerId: "organizer-1", organizerSlug: "velo-klub", cityId: "city-moscow" },
       { id: "trip-2", slug: "morning-ride", organizerId: "organizer-1", organizerSlug: "velo-klub", cityId: "city-moscow" },
     ],
@@ -29,7 +30,7 @@ describe("sitemap", () => {
     expect(urls).toContain("https://biketrips.ru/velopoezdki/moskva");
     expect(urls).not.toContain("https://biketrips.ru/velopoezdki/saint-petersburg");
     expect(urls).toContain("https://biketrips.ru/trips/evening-ride");
-    expect(urls.filter((url) => url === "https://biketrips.ru/organizers/velo-klub")).toHaveLength(1);
+    expect(urls.filter((url) => url.includes("/organizers/"))).toEqual(["https://biketrips.ru/organizers/velo-klub"]);
     expect(urls).toContain("https://biketrips.ru/legal/privacy");
   });
 

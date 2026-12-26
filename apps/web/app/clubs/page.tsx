@@ -30,7 +30,7 @@ export default async function ClubsPage() {
         <p className={styles.muted}>{context.organizer.archivedAt ? "Архивный клуб" : context.organizer.isVerified ? "Клуб подтверждён" : "Клуб не подтверждён"}</p>
         <div className={styles.actions}>
           <LinkButton href={`/clubs/${context.organizer.id}`} size="small">Открыть кабинет</LinkButton>
-          <Link className={styles.link} href={getOrganizerHref(context.organizer)}>Публичная страница</Link>
+          {context.organizer.slug ? <Link className={styles.link} href={getOrganizerHref(context.organizer.slug)}>Публичная страница</Link> : null}
         </div>
       </article>)}</div> : <section className={styles.card}><h2>Клубов пока нет</h2><p className={styles.muted}>Создайте новый клуб или подтвердите права на профиль, созданный импортом.</p><div className={styles.actions}><LinkButton href="/clubs/new">Создать клуб</LinkButton></div></section>}
       <Link className={styles.link} href="/profile">Вернуться в профиль</Link>
